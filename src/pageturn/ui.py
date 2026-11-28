@@ -71,15 +71,17 @@ def render(frame: np.ndarray, status: Status, now: float) -> np.ndarray:
 
 
 class Window:
-    NAME = "pageturn  (Esc to quit)"
+    NAME = "pageturn  (r: rotate, Esc: quit)"
 
     def __init__(self) -> None:
         cv2.namedWindow(self.NAME, cv2.WINDOW_NORMAL)
+        self.last_key = -1
 
     def show(self, image: np.ndarray) -> bool:
         """Draw the image; return False when the operator asks to quit."""
         cv2.imshow(self.NAME, image)
         key = cv2.waitKey(1) & 0xFF
+        self.last_key = key
         return key not in (27, ord("q"))
 
     def close(self) -> None:

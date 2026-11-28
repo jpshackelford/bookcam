@@ -14,6 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .metrics import rotate_cw
 from .ocr import OcrBackend, OcrResult
 
 MIN_AGREEMENT = 0.97  # word-level similarity required between primary and verifier
@@ -155,6 +156,8 @@ class Pipeline:
             start = time.monotonic()
             record.result = self.primary.read(record.image_path)
             record.ocr_seconds = time.monotonic() - start
+            if record.result.rotation_cw:
+                cv2.imwrite(str(record.image_path), rotate_cw(image, record.result.rotation_cw), [cv2.IMWRITE_JPEG_QUALITY, 95])
             record.issues += record.result.issues
             if len(record.result.pages) == 2 and len(record.labels) == 1:
                 missing_side = next(p.position for p in record.result.pages if p.label is None)

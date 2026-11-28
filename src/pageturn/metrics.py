@@ -101,3 +101,15 @@ def change_fraction(a: np.ndarray, b: np.ndarray, threshold: float = 14.0) -> fl
     bf = b.astype(np.float32)
     diff = np.abs((af - af.mean()) - (bf - bf.mean()))
     return float((diff > threshold).mean())
+
+
+def rotate_cw(image: np.ndarray, cw_steps: int) -> np.ndarray:
+    """Rotate an image by cw_steps * 90 degrees clockwise."""
+    steps = cw_steps % 4
+    if steps == 1:
+        return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+    if steps == 2:
+        return cv2.rotate(image, cv2.ROTATE_180)
+    if steps == 3:
+        return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return image

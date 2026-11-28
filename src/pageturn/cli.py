@@ -59,12 +59,16 @@ def cmd_scan(args: argparse.Namespace) -> None:
     source = open_source(args.source, width, height, args.fps, realtime=not args.fast)
     print(f"Source: {source.width}x{source.height} @ {source.fps:.0f} fps; engine: {primary.name}; output: {out_dir}")
 
+    rotate = None if args.rotate == "auto" else int(args.rotate)
+    if hasattr(primary, "cache_orientation"):
+        primary.cache_orientation = False
     pipeline = Pipeline(out_dir, primary, verifier, args.second_opinion or "compare", args.workers)
     scanner = Scanner(
         source, pipeline, Cues(not args.no_sound, not args.no_speech),
         None if args.no_window else Window(), DetectorConfig(),
         roi=args.roi, crop=args.crop, debug=args.debug,
         trace_path=Path(args.trace) if args.trace else None, idle_exit_s=args.idle_exit,
+        rotate=rotate, orientation_detector=getattr(primary, "detect_orientation", None),
     )
     pipeline.on_result = scanner.on_result
     try:
@@ -124,6 +128,8 @@ def main() -> None:
     scan.add_argument("--workers", type=int, default=2, help="pages read in parallel")
     scan.add_argument("--roi", type=_parse_roi, help="x,y,w,h fractions: the area used to judge stillness and focus")
     scan.add_argument("--crop", action="store_true", help="also crop saved images to --roi")
+    scan.add_argument("--rotate", choices=["auto", "0", "90", "180", "270"], default="auto",
+                      help="rotate preview and captures clockwise (default: auto-detect from text)")
     scan.add_argument("--no-window", action="store_true")
     scan.add_argument("--no-sound", action="store_true")
     scan.add_argument("--no-speech", action="store_true")

@@ -26,6 +26,7 @@ class OcrResult:
     legible: bool = True  # False when text is cut off, blurred, hidden, or low confidence
     issues: list[str] = field(default_factory=list)
     lines: list[Line] = field(default_factory=list)
+    rotation_cw: int = 0  # extra 90-deg CW steps applied by OCR to read upright
 
     @property
     def full_text(self) -> str:

@@ -37,3 +37,14 @@ def test_apple_vision_warmup_and_auto_orientation(tmp_path):
     # Lines must be in upright reading order (CHAPTER ONE before Final line).
     assert result.full_text.index("CHAPTER ONE") < result.full_text.index("Final line")
     assert len(result.lines) >= 4
+
+
+def test_apple_vision_detect_orientation_all_four_rotations():
+    from pageturn.ocr.vision import AppleVisionOcr
+
+    ocr = AppleVisionOcr()
+    upright = _synthetic_page("Orientation probe verifies upright display rotation.")
+    assert ocr.detect_orientation(upright) == 0
+    assert ocr.detect_orientation(cv2.rotate(upright, cv2.ROTATE_90_CLOCKWISE)) == 3
+    assert ocr.detect_orientation(cv2.rotate(upright, cv2.ROTATE_180)) == 2
+    assert ocr.detect_orientation(cv2.rotate(upright, cv2.ROTATE_90_COUNTERCLOCKWISE)) == 1

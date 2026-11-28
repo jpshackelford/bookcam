@@ -32,7 +32,12 @@ def _median_text_angle_deg(observations) -> float:
 
 
 class AppleVisionOcr:
-    def __init__(self, languages: tuple[str, ...] = ("en-US",), min_text_height: float = 0.005):
+    def __init__(
+        self,
+        languages: tuple[str, ...] = ("en-US",),
+        min_text_height: float = 0.005,
+        cache_orientation: bool = True,
+    ):
         if sys.platform != "darwin":
             raise RuntimeError("The Apple Vision backend only runs on macOS")
         try:
@@ -42,15 +47,16 @@ class AppleVisionOcr:
         self.name = "apple-vision"
         self.languages = list(languages)
         self.min_text_height = min_text_height
+        self.cache_orientation = cache_orientation
         self._lock = threading.Lock()
         self._cw_steps = 0
 
-    def _make_request(self):
+    def _make_request(self, language_correction: bool = True):
         import Vision
 
         request = Vision.VNRecognizeTextRequest.alloc().init()
         request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
-        request.setUsesLanguageCorrection_(True)
+        request.setUsesLanguageCorrection_(language_correction)
         request.setRecognitionLanguages_(self.languages)
         request.setMinimumTextHeight_(self.min_text_height)
         return request
@@ -70,6 +76,35 @@ class AppleVisionOcr:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
         handler.performRequests_error_([self._make_request()], None)
 
+    def detect_orientation(self, frame_bgr: np.ndarray, width: int = 960) -> int | None:
+        """Return 90-deg CW steps (0..3) needed to make frame_bgr upright, or None if too little text."""
+        import Vision
+        from Foundation import NSData
+
+        h, w = frame_bgr.shape[:2]
+        small = frame_bgr if w <= width else cv2.resize(
+            frame_bgr, (width, max(1, round(h * width / w))), interpolation=cv2.INTER_AREA
+        )
+        ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if not ok:
+            return None
+        raw = buf.tobytes()
+        data = NSData.dataWithBytes_length_(raw, len(raw))
+        handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
+        request = self._make_request(language_correction=False)
+        ok, _ = handler.performRequests_error_([request], None)
+        if not ok:
+            return None
+        angles = []
+        for obs in request.results() or []:
+            if len(str(obs.topCandidates_(1)[0].string()).strip()) < 4:
+                continue
+            tl, tr = obs.topLeft(), obs.topRight()
+            angles.append(math.degrees(math.atan2(tl.y - tr.y, tr.x - tl.x)))
+        if len(angles) < 3:
+            return None
+        return (-round(statistics.median(angles) / 90.0)) % 4
+
     def _recognize_url(self, url, orientation: int):
         import Vision
 
@@ -84,15 +119,19 @@ class AppleVisionOcr:
         from Foundation import NSURL
 
         url = NSURL.fileURLWithPath_(str(image_path))
-        with self._lock:
-            cw_steps = self._cw_steps
+        if self.cache_orientation:
+            with self._lock:
+                cw_steps = self._cw_steps
+        else:
+            cw_steps = 0
         observations = self._recognize_url(url, _ORIENT_BY_CW_STEPS[cw_steps])
         if observations:
             delta_cw = (-round(_median_text_angle_deg(observations) / 90.0)) % 4
             if delta_cw != 0:
                 cw_steps = (cw_steps + delta_cw) % 4
-                with self._lock:
-                    self._cw_steps = cw_steps
+                if self.cache_orientation:
+                    with self._lock:
+                        self._cw_steps = cw_steps
                 observations = self._recognize_url(url, _ORIENT_BY_CW_STEPS[cw_steps])
 
         lines = []
@@ -106,4 +145,6 @@ class AppleVisionOcr:
                 x0=x0, x1=x0 + box.size.width,
                 y0=1 - (y0 + box.size.height), y1=1 - y0,
             ))
-        return layout_result(lines)
+        result = layout_result(lines)
+        result.rotation_cw = cw_steps
+        return result
