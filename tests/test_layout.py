@@ -108,3 +108,11 @@ def test_numbered_footnote_is_not_mistaken_for_a_page_number():
     ]
     result = layout_result(lines)
     assert result.pages[0].label is None
+
+
+def test_narrow_paperback_gutter_splits_cleanly():
+    # Matches Step 3 capture_0001.json where tight spine curvature left a 0.006 wide gutter.
+    lines = page_lines(0.12, 0.317, "176") + page_lines(0.443, 0.31, "177")
+    result = layout_result(lines)
+    assert [p.position for p in result.pages] == ["left", "right"]
+    assert [p.label for p in result.pages] == ["176", "177"]

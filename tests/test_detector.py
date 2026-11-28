@@ -103,3 +103,21 @@ def test_empty_desk_is_not_captured_before_or_after_book():
     assert len(found) == 2
     assert found[0].frame_index >= len(wood_desk)
     assert found[1].frame_index < len(wood_desk) + len(frames)
+
+
+def test_page_relaxation_drift_after_capture_does_not_double_capture():
+    # Matches step3_run.csv L83-L93: small relaxation drift (peak_chg=0.0154 < 0.08) with novelty=0.105.
+    detector = PageDetector()
+    first_page = [(0.0, 42000.0, None)] * 10
+    drift = [(0.015, 42000.0, 0.06)] * 4 + [(0.001, 42500.0, 0.105)] * 10
+    caps = [c for c in _feed(detector, first_page + drift) if c]
+    assert len(caps) == 1
+
+
+def test_hand_wave_after_capture_does_not_double_capture():
+    # Large transient motion (peak_chg=0.45 >= 0.08) returning to the same page (novelty=0.005 < 0.04).
+    detector = PageDetector()
+    first_page = [(0.0, 42000.0, None)] * 10
+    wave = [(0.45, 10000.0, 0.50)] * 5 + [(0.001, 42000.0, 0.005)] * 10
+    caps = [c for c in _feed(detector, first_page + wave) if c]
+    assert len(caps) == 1

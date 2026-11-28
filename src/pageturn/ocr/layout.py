@@ -7,7 +7,7 @@ import numpy as np
 from .base import Line, OcrResult, PageText
 
 
-MIN_GUTTER_WIDTH = 0.008
+MIN_GUTTER_WIDTH = 0.004
 GUTTER_SLOPE_STEPS = 20  # searches slopes in [-0.30, +0.30] (~ +/-16.7 deg tilt)
 GUTTER_SLOPE_STEP = 0.015
 MIN_LINES_PER_PAGE = 3

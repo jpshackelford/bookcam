@@ -26,8 +26,9 @@ class DetectorConfig:
     motion_threshold: float = 0.010  # at or above: moving
     still_threshold: float = 0.004  # at or below: still (hysteresis between the two)
     turn_motion_s: float = 0.10  # motion needed in WAIT_TURN to count as the start of a turn
-    turn_peak: float = 0.08  # a real page turn changes at least this much of the view...
-    novelty_threshold: float = 0.04  # ...or the settled page differs this much from the last capture
+    turn_peak: float = 0.08  # peak single-frame change for a fast turn...
+    turn_motion_total: float = 0.45  # ...or cumulative change integrated across a slower turn
+    novelty_threshold: float = 0.04  # settled page must also differ this much from the last capture
     # Settling.
     min_still_s: float = 0.15
     plateau_s: float = 0.15  # window in which sharpness must be flat
@@ -73,6 +74,7 @@ class PageDetector:
         self._prev_t: float | None = None
         self._frame_interval = 0.0
         self._motion_time = 0.0
+        self._motion_sum = 0.0
         self._peak = 0.0
         self._reset_settle()
 
@@ -95,13 +97,22 @@ class PageDetector:
         if dt > 0:
             self._frame_interval = dt if self._frame_interval == 0 else 0.8 * self._frame_interval + 0.2 * dt
         moving = self._update_motion_flag(obs.change)
-        self._peak = max(self._peak, obs.change)
 
         if self.phase is Phase.WAIT_TURN:
-            self._motion_time = self._motion_time + dt if moving else 0.0
-            if self._motion_time >= cfg.turn_motion_s:
-                self.phase = Phase.MOVING
+            if moving:
+                self._motion_time += dt
+                self._motion_sum += obs.change
+                self._peak = max(self._peak, obs.change)
+                if self._motion_time >= cfg.turn_motion_s:
+                    self.phase = Phase.MOVING
+            else:
+                self._motion_time = 0.0
+                self._motion_sum = 0.0
+                self._peak = 0.0
             return None
+
+        self._motion_sum += obs.change
+        self._peak = max(self._peak, obs.change)
 
         has_page = obs.paper >= cfg.min_paper_fraction
         if self.phase is Phase.MOVING:
@@ -133,6 +144,7 @@ class PageDetector:
         if not self._is_new_page(obs):
             self.phase = Phase.WAIT_TURN
             self._motion_time = 0.0
+            self._motion_sum = 0.0
             self._peak = 0.0
             self._reset_settle()
             return None
@@ -146,7 +158,12 @@ class PageDetector:
     def _is_new_page(self, obs: Observation) -> bool:
         if self.captures == 0:
             return True
-        return self._peak >= self.cfg.turn_peak or (obs.novelty or 0.0) >= self.cfg.novelty_threshold
+        turned = self._peak >= self.cfg.turn_peak or self._motion_sum >= self.cfg.turn_motion_total
+        if not turned:
+            return False
+        if obs.ink < self.cfg.blank_ink_level:
+            return True  # blank-to-blank turns have low novelty after settling
+        return (obs.novelty or 0.0) >= self.cfg.novelty_threshold
 
     def _is_ready(self, obs: Observation) -> bool:
         cfg = self.cfg
@@ -179,6 +196,7 @@ class PageDetector:
         self.captures += 1
         self.phase = Phase.WAIT_TURN
         self._motion_time = 0.0
+        self._motion_sum = 0.0
         self._peak = 0.0
         self._reset_settle()
         return Capture(best.payload, obs.t, best.sharpness, reason, settle_s, low_confidence)
