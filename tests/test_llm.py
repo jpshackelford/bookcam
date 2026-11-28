@@ -1,0 +1,108 @@
+import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import cv2
+import numpy as np
+import pytest
+from synth import render_spread
+
+from pageturn.ocr.llm import LlmOcr, parse_response
+
+GOOD = {"pages": [{"position": "left", "page_number": "12", "text": "Left text."},
+                  {"position": "right", "page_number": None, "text": "Right text."}],
+        "legible": False, "issues": ["thumb covers the last line"]}
+
+
+class FakeOpenAIServer:
+    """Speaks just enough of the OpenAI chat completions protocol, replaying scripted replies."""
+
+    def __init__(self, replies: list[str]):
+        self.replies = replies
+        self.requests: list[dict] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append(body)
+                content = outer.replies[min(len(outer.requests), len(outer.replies)) - 1]
+                payload = json.dumps({
+                    "id": "x", "object": "chat.completion", "created": 0, "model": body["model"],
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                                 "message": {"role": "assistant", "content": content}}],
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.httpd.server_address[1]}/v1"
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+@pytest.fixture
+def page_image(tmp_path):
+    path = tmp_path / "page.jpg"
+    cv2.imwrite(str(path), render_spread(1, 0, False))
+    return path
+
+
+@pytest.fixture
+def server():
+    servers = []
+
+    def make(replies):
+        s = FakeOpenAIServer(replies)
+        servers.append(s)
+        return s
+
+    yield make
+    for s in servers:
+        s.close()
+
+
+def test_reads_a_page_through_the_chat_api(server, page_image):
+    s = server(["```json\n" + json.dumps(GOOD) + "\n```"])
+    result = LlmOcr("vision-model", s.url, "key", max_side=640).read(page_image)
+
+    assert [p.text for p in result.pages] == ["Left text.", "Right text."]
+    assert [p.label for p in result.pages] == ["12", None]
+    assert not result.legible and result.issues == ["thumb covers the last line"]
+
+    request = s.requests[0]
+    assert request["model"] == "vision-model" and request["temperature"] == 0
+    parts = request["messages"][0]["content"]
+    url = next(p["image_url"]["url"] for p in parts if p["type"] == "image_url")
+    assert url.startswith("data:image/jpeg;base64,")
+    sent = cv2.imdecode(np.frombuffer(base64.b64decode(url.split(",", 1)[1]), np.uint8), cv2.IMREAD_COLOR)
+    assert max(sent.shape[:2]) == 640  # downscaled to the requested longest side
+
+
+def test_one_malformed_reply_is_retried(server, page_image):
+    s = server(["Sorry, here is the text: ...", json.dumps(GOOD)])
+    result = LlmOcr("m", s.url, "key").read(page_image)
+    assert result.pages[0].text == "Left text." and len(s.requests) == 2
+
+
+def test_repeated_malformed_replies_raise(server, page_image):
+    s = server(["not json", "still not json"])
+    with pytest.raises(RuntimeError, match="unparseable"):
+        LlmOcr("m", s.url, "key").read(page_image)
+
+
+def test_missing_legible_field_defaults_to_legible():
+    result = parse_response(json.dumps({"pages": [{"position": "single", "page_number": "null", "text": "x"}]}))
+    assert result.legible and result.pages[0].label is None

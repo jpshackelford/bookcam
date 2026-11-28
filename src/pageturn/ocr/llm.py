@@ -1,0 +1,90 @@
+"""Vision-LLM OCR through any OpenAI-compatible chat endpoint.
+
+Works with a hosted API, or a local server (LM Studio, `mlx_vlm.server`, Ollama) by
+pointing `base_url` at it.
+"""
+
+import base64
+import json
+import re
+from pathlib import Path
+
+import cv2
+from openai import OpenAI
+
+from .base import OcrResult, PageText
+
+PROMPT = """You are a meticulous OCR engine digitizing a book from an overhead photo.
+The photo shows one page or an open two-page spread.
+
+Transcribe every printed word exactly as printed. Rules:
+- Do not correct spelling, grammar, or punctuation. Do not paraphrase, summarize, or add commentary.
+- Reflow lines within a paragraph into one line; keep paragraph breaks as blank lines.
+- Rejoin words hyphenated only because of a line break; keep real hyphens.
+- Include headings, running headers, footnotes, captions, and printed page numbers.
+- Describe pictures only with a bracketed note like [Figure: ...]. Do not invent text.
+- If a word is unreadable, write [illegible] rather than guessing.
+- For a spread, transcribe the left page fully, then the right page.
+
+Reply with JSON only, no code fence, in this shape:
+{"pages": [{"position": "left|right|single", "page_number": "printed number or null", "text": "..."}],
+ "legible": true,
+ "issues": []}
+
+Set "legible" to false and describe the problem in "issues" if any text is cut off by the image edge,
+hidden by a hand or finger, blurred, glared out, or otherwise could not be read with full confidence."""
+
+
+def _encode(image_path: Path, max_side: int) -> str:
+    image = cv2.imread(str(image_path))
+    if image is None:
+        raise RuntimeError(f"Cannot read image {image_path}")
+    h, w = image.shape[:2]
+    scale = max_side / max(h, w)
+    if scale < 1:
+        image = cv2.resize(image, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    if not ok:
+        raise RuntimeError("JPEG encoding failed")
+    return base64.b64encode(buf.tobytes()).decode()
+
+
+def parse_response(content: str) -> OcrResult:
+    body = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+    data = json.loads(body)
+    pages = [
+        PageText(
+            position=str(p.get("position", "single")),
+            label=None if p.get("page_number") in (None, "", "null") else str(p["page_number"]),
+            text=str(p["text"]),
+        )
+        for p in data["pages"]
+    ]
+    return OcrResult(
+        pages=pages,
+        legible=bool(data.get("legible", True)),
+        issues=[str(i) for i in data.get("issues", [])],
+    )
+
+
+class LlmOcr:
+    def __init__(self, model: str, base_url: str | None, api_key: str, max_side: int = 2560):
+        self.name = f"llm:{model}"
+        self.model = model
+        self.max_side = max_side
+        self.client = OpenAI(base_url=base_url, api_key=api_key, max_retries=3, timeout=180)
+
+    def read(self, image_path: Path) -> OcrResult:
+        data_url = "data:image/jpeg;base64," + _encode(image_path, self.max_side)
+        messages = [{"role": "user", "content": [
+            {"type": "text", "text": PROMPT},
+            {"type": "image_url", "image_url": {"url": data_url}},
+        ]}]
+        last_error: Exception | None = None
+        for _ in range(2):  # one retry for a malformed (non-JSON) reply
+            response = self.client.chat.completions.create(model=self.model, messages=messages, temperature=0)
+            try:
+                return parse_response(response.choices[0].message.content or "")
+            except (json.JSONDecodeError, KeyError, TypeError) as e:
+                last_error = e
+        raise RuntimeError(f"Model returned unparseable OCR output: {last_error}")

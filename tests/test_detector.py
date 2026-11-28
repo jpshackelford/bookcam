@@ -1,0 +1,91 @@
+import pytest
+from harness import run_detector
+from synth import FPS, PageSpec, build_footage
+
+from pageturn.detector import DetectorConfig, Observation, PageDetector, Phase
+from pageturn.metrics import FrameAnalyzer
+
+
+@pytest.fixture(scope="module")
+def book():
+    specs = [PageSpec(1), PageSpec(2), PageSpec(3, blank=True), PageSpec(4, hand_wave_s=0.8), PageSpec(5, focus_s=1.0)]
+    frames, truth = build_footage(specs)
+    return frames, truth, run_detector(frames)
+
+
+def test_exactly_one_capture_per_page_in_order(book):
+    _, truth, found = book
+    assert len(found) == len(truth)
+    for f, t in zip(found, truth):
+        assert t.turn_end_t <= f.capture.t <= t.still_end_t
+
+
+def test_capture_follows_focus_closely(book):
+    _, truth, found = book
+    plain_pages = [0, 1, 2, 4]  # page 3 has a hand wave that legitimately delays the capture
+    for i in plain_pages:
+        assert found[i].capture.t - truth[i].focus_done_t < 0.3, f"page {i} captured too late"
+
+
+def test_captured_frame_is_among_the_sharpest_of_its_page(book):
+    frames, truth, found = book
+    analyzer = FrameAnalyzer()
+    for f, t in zip(found, truth):
+        if t.page == 2:
+            continue  # blank page has no text to measure
+        window = range(int(t.turn_end_t * FPS), int(t.still_end_t * FPS))
+        best = max(analyzer.analyze(frames[i]).sharpness for i in window)
+        assert f.capture.sharpness >= 0.97 * best, f"page {t.page} captured a blurry frame"
+
+
+def test_hand_wave_over_a_still_page_does_not_capture_it_twice(book):
+    _, truth, found = book
+    in_wave_page = [f for f in found if truth[3].turn_end_t < f.capture.t <= truth[3].still_end_t]
+    assert len(in_wave_page) == 1
+    assert in_wave_page[0].capture.t > truth[3].turn_end_t + 0.8  # not during the wave
+
+
+def test_blank_page_is_not_held_up_waiting_for_sharpness(book):
+    _, _, found = book
+    assert found[2].capture.reason == "settled"
+    assert found[2].capture.settle_s < 1.0
+
+
+def test_page_that_never_focuses_is_captured_late_and_marked_low_confidence():
+    frames, truth = build_footage([PageSpec(1), PageSpec(2), PageSpec(3, blur_forever=5.0, hold_s=4.0)])
+    found = run_detector(frames)
+    assert [f.capture.low_confidence for f in found] == [False, False, True]
+    assert found[2].capture.reason == "timeout"
+    assert found[2].capture.settle_s >= DetectorConfig().max_settle_s
+
+
+def _feed(detector, rows):
+    out = []
+    for i, (change, sharp, novelty) in enumerate(rows):
+        out.append(detector.update(Observation(i / FPS, change, sharp, 100.0, novelty, payload=i)))
+    return out
+
+
+def test_waits_while_sharpness_is_still_climbing():
+    detector = PageDetector()
+    climbing = [(0.0, 100 * (1.5 ** k), None) for k in range(12)]
+    assert not any(_feed(detector, climbing))
+    settled = [(0.0, 100 * 1.5 ** 11, None)] * 10
+    captures = [c for c in _feed(PageDetector(), climbing + settled) if c]
+    assert len(captures) == 1
+    assert captures[0].payload >= 11  # a frame from the plateau, not mid-climb
+
+
+def test_returns_to_waiting_for_a_turn_after_capture():
+    detector = PageDetector()
+    _feed(detector, [(0.0, 1000, None)] * 15)
+    assert detector.phase is Phase.WAIT_TURN
+
+
+def test_slow_camera_still_captures_on_the_plateau_not_the_timeout():
+    detector = PageDetector()
+    slow = 1 / 8  # a heavy analysis load can drop the effective rate to ~8 fps
+    rows = [(0.0, 5000.0, None)] * 20
+    captures = [c for c in (detector.update(Observation(i * slow, ch, sh, 100.0, nov, payload=i))
+                            for i, (ch, sh, nov) in enumerate(rows)) if c]
+    assert len(captures) == 1 and captures[0].reason == "settled"
