@@ -39,6 +39,7 @@ class DetectorConfig:
     blank_ink_level: float = 20.0  # below this ink contrast (gray levels) the page has no text
     max_settle_s: float = 3.0  # accept the best frame seen after this long
     reference_alpha: float = 0.3
+    min_paper_fraction: float = 0.25  # below this, assume empty desk or non-page surface
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class Observation:
     ink: float  # see metrics.ink_contrast
     novelty: float | None  # vs last captured frame; None before the first capture
     payload: Any = None  # opaque (the frame); the detector hands back the sharpest one
+    paper: float = 1.0  # see metrics.paper_fraction (default 1.0 for pure numeric tests)
 
 
 @dataclass(frozen=True)
@@ -101,15 +103,16 @@ class PageDetector:
                 self.phase = Phase.MOVING
             return None
 
+        has_page = obs.paper >= cfg.min_paper_fraction
         if self.phase is Phase.MOVING:
-            if not moving:
+            if not moving and has_page:
                 self.phase = Phase.SETTLING
                 self._reset_settle()
                 self._settle_start = obs.t
             else:
                 return None
 
-        if moving:
+        if moving or not has_page:
             self.phase = Phase.MOVING
             self._reset_settle()
             return None

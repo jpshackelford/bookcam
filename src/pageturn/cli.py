@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -51,6 +52,8 @@ def _add_ocr_args(p: argparse.ArgumentParser) -> None:
 def cmd_scan(args: argparse.Namespace) -> None:
     out_dir = Path(args.out or Path("scans") / datetime.now().strftime("%Y%m%d-%H%M%S"))
     primary = _make_backend(args.engine, args)
+    if hasattr(primary, "warm_up"):
+        threading.Thread(target=primary.warm_up, name="ocr-warmup", daemon=True).start()
     verifier = _make_backend("llm", args) if args.second_opinion else None
     width, height = args.resolution
     source = open_source(args.source, width, height, args.fps, realtime=not args.fast)

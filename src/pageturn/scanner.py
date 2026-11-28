@@ -41,7 +41,7 @@ class Scanner:
         self._trace_file = open(trace_path, "w", newline="") if trace_path else None
         self._trace = csv.writer(self._trace_file) if self._trace_file else None
         if self._trace:
-            self._trace.writerow(["t", "change", "sharpness", "ink", "novelty", "phase"])
+            self._trace.writerow(["t", "change", "sharpness", "ink", "novelty", "paper", "phase"])
 
     def on_result(self, record: CaptureRecord) -> None:
         if record.needs_attention:
@@ -64,7 +64,7 @@ class Scanner:
             novelty = None if captured_small is None else change_fraction(captured_small, analysis.small)
 
             capture = self.detector.update(
-                Observation(frame.t, change, analysis.sharpness, analysis.ink, novelty, payload=(frame.image, analysis.small))
+                Observation(frame.t, change, analysis.sharpness, analysis.ink, novelty, payload=(frame.image, analysis.small), paper=analysis.paper)
             )
             if capture:
                 image, small = capture.payload
@@ -79,13 +79,13 @@ class Scanner:
 
             if self._trace:
                 self._trace.writerow([f"{frame.t:.3f}", f"{change:.5f}", f"{analysis.sharpness:.1f}", f"{analysis.ink:.1f}",
-                                      "" if novelty is None else f"{novelty:.5f}", self.detector.phase.value])
+                                      "" if novelty is None else f"{novelty:.5f}", f"{analysis.paper:.3f}", self.detector.phase.value])
             self.status.phase = self.detector.phase
             self.status.captures = self.detector.captures
             self.status.pending = self.pipeline.pending
             if self.debug:
                 self.status.debug = {"change": change, "sharp": analysis.sharpness,
-                                     "ref": self.detector.reference or 0.0, "ink": analysis.ink}
+                                     "ref": self.detector.reference or 0.0, "ink": analysis.ink, "paper": analysis.paper}
             if self.window and not self.window.show(render(frame.image, self.status, time.monotonic())):
                 break
             if self.idle_exit_s and time.monotonic() - last_activity > self.idle_exit_s:

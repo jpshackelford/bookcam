@@ -53,15 +53,62 @@ def agreement(a: OcrResult, b: OcrResult) -> float:
     return difflib.SequenceMatcher(None, wa, wb, autojunk=False).ratio()
 
 
+def _page_range(record: CaptureRecord) -> tuple[int, int, bool] | None:
+    """Effective (first_page, last_page, has_missing_label) for a capture, inferring a missing spread label."""
+    if record.result is None or not record.labels:
+        return None
+    pages = record.result.pages
+    if len(pages) == 2:
+        left = int(pages[0].label) if pages[0].label is not None else None
+        right = int(pages[1].label) if pages[1].label is not None else None
+        if left is not None and right is not None:
+            return (min(left, right), max(left, right), False)
+        if left is not None:
+            return (left, left + 1, True)
+        assert right is not None
+        return (right - 1, right, True)
+    return (min(record.labels), max(record.labels), False)
+
+
+def sequence_check(previous: CaptureRecord | None, current: CaptureRecord) -> tuple[str | None, str | None]:
+    """Compare consecutive captures, returning (issue, note).
+
+    Tolerates a missing label on one side of a spread or a blank facing page; flags backwards/repeated
+    pages and jumps past a spread.
+    """
+    if previous is None:
+        return None, None
+    prev_range = _page_range(previous)
+    curr_range = _page_range(current)
+    if prev_range is None or curr_range is None:
+        return None, None
+    _, prev_last, prev_missing = prev_range
+    curr_first, _, curr_missing = curr_range
+    expected = prev_last + 1
+    if curr_first == expected:
+        return None, None
+    if curr_first <= prev_last:
+        return (
+            f"page numbers jump from {prev_last} to {curr_first} (expected {expected}): repeated or out-of-order page?",
+            None,
+        )
+    # Tolerate a single-page gap when either capture has only one page or a missing spread label
+    # (e.g. a blank verso facing a chapter start, or an unsplit spread missing one label).
+    single_or_missing = (
+        prev_missing
+        or curr_missing
+        or (previous.result is not None and len(previous.result.pages) == 1)
+        or (current.result is not None and len(current.result.pages) == 1)
+    )
+    if curr_first == expected + 1 and single_or_missing:
+        return None, f"page {expected} has no detected label (blank facing page or missing page number)"
+    return f"page numbers jump from {prev_last} to {curr_first} (expected {expected}): missed page?", None
+
+
 def sequence_issue(previous: CaptureRecord | None, current: CaptureRecord) -> str | None:
-    """Printed page numbers should advance by exactly one between consecutive captures."""
-    if previous is None or not previous.labels or not current.labels:
-        return None
-    expected = max(previous.labels) + 1
-    actual = min(current.labels)
-    if actual == expected:
-        return None
-    return f"page numbers jump from {max(previous.labels)} to {actual} (expected {expected}): missed or repeated page?"
+    """Return a flag string if consecutive captures repeat, go backwards, or skip beyond a missing label."""
+    issue, _ = sequence_check(previous, current)
+    return issue
 
 
 class Pipeline:
@@ -109,6 +156,9 @@ class Pipeline:
             record.result = self.primary.read(record.image_path)
             record.ocr_seconds = time.monotonic() - start
             record.issues += record.result.issues
+            if len(record.result.pages) == 2 and len(record.labels) == 1:
+                missing_side = next(p.position for p in record.result.pages if p.label is None)
+                record.notes.append(f"no printed page number detected on {missing_side} page")
             if self.verifier is not None and self.verify_mode == "compare":
                 record.verifier_result = self.verifier.read(record.image_path)
                 score = agreement(record.result, record.verifier_result)
@@ -124,20 +174,25 @@ class Pipeline:
             print(f"OCR failed for capture {record.index}: {e}", file=sys.stderr)
             record.issues.append(f"OCR error: {e}")
         newly_flagged = []
+        dirty = []
         with self._lock:
             previous = self._records.get(record.index - 1)
             following = self._records.get(record.index + 1)
             for before, after in ((previous, record), (record, following)):
                 if before is None or after is None or before.result is None or after.result is None:
                     continue
-                problem = sequence_issue(before, after)
+                problem, note = sequence_check(before, after)
+                if note and note not in after.notes:
+                    after.notes.append(note)
+                    dirty.append(after)
                 if problem and problem not in after.issues:
                     after.issues.append(problem)
                     newly_flagged.append(after)
             self._pending -= 1
-        # Results arrive out of order, so a neighbour that finished earlier can gain a flag now.
-        for r in {id(r): r for r in [record, *newly_flagged]}.values():
+        # Results arrive out of order, so a neighbour that finished earlier can gain a note or flag now.
+        for r in {id(r): r for r in [record, *dirty, *newly_flagged]}.values():
             self._write_record(r)
+        for r in {id(r): r for r in [record, *newly_flagged]}.values():
             if self.on_result:
                 self.on_result(r)
 
@@ -164,6 +219,19 @@ class Pipeline:
             "ocr_seconds": round(record.ocr_seconds, 2),
             "issues": record.issues,
             "pages": [vars(p) for p in record.result.pages] if record.result else [],
+            "lines": [
+                {
+                    "text": ln.text,
+                    "confidence": round(ln.confidence, 4),
+                    "box": {
+                        "x0": round(ln.x0, 4),
+                        "y0": round(ln.y0, 4),
+                        "x1": round(ln.x1, 4),
+                        "y1": round(ln.y1, 4),
+                    },
+                }
+                for ln in record.result.lines
+            ] if record.result else [],
         }
         record.image_path.with_suffix(".json").write_text(json.dumps(data, indent=2))
 

@@ -3,7 +3,7 @@ import json
 import numpy as np
 from stubs import StubOcr, spread
 
-from pageturn.ocr import OcrResult
+from pageturn.ocr import Line, OcrResult, PageText
 from pageturn.pipeline import Pipeline, agreement
 
 IMAGE = np.full((40, 60, 3), 200, np.uint8)
@@ -85,3 +85,54 @@ def test_agreement_scores():
     assert agreement(same, same) == 1.0
     assert agreement(same, spread(0, 1, text="completely different words")) < 0.5
     assert agreement(OcrResult(pages=[]), OcrResult(pages=[])) == 1.0
+
+
+def test_raw_vision_lines_are_stored_in_capture_json(tmp_path):
+    raw = OcrResult(
+        pages=[PageText("single", "12", "hello world")],
+        legible=True,
+        lines=[Line("hello world", 0.98765, 0.1, 0.2, 0.8, 0.24)],
+    )
+    run(tmp_path, StubOcr("stub", {0: raw}), 1)
+    data = json.loads((tmp_path / "pages" / "capture_0000.json").read_text())
+    assert data["lines"] == [
+        {"text": "hello world", "confidence": 0.9877, "box": {"x0": 0.1, "y0": 0.2, "x1": 0.8, "y1": 0.24}}
+    ]
+
+
+def test_sequence_check_tolerates_missing_spread_label_with_note(tmp_path):
+    def half_labeled(left, right):
+        return OcrResult(pages=[
+            PageText("left", None if left is None else str(left), "left words"),
+            PageText("right", None if right is None else str(right), "right words"),
+        ])
+
+    primary = StubOcr("stub", {
+        0: half_labeled(98, None),
+        1: half_labeled(100, None),
+        2: half_labeled(None, 103),
+        3: spread(104, 105),
+    })
+    records, _ = run(tmp_path, primary, 4)
+    assert all(not r.issues for r in records)
+    assert any("right page" in n for n in records[0].notes)
+    assert any("left page" in n for n in records[2].notes)
+
+
+def test_sequence_check_tolerates_blank_facing_page_but_flags_multi_page_skip(tmp_path):
+    single95 = OcrResult(pages=[PageText("single", "95", "chapter start")])
+    # Blank verso p. 94 facing p. 95 is tolerated with a note.
+    records_ok, _ = run(tmp_path / "ok", StubOcr("stub", {0: spread(92, 93), 1: single95, 2: spread(96, 97)}), 3)
+    assert all(not r.issues for r in records_ok)
+    assert any("94" in n for n in records_ok[1].notes)
+
+    # Skipping spread 92-93 (from 90-91 to single 95) is still flagged.
+    half90 = OcrResult(pages=[PageText("left", "90", "a"), PageText("right", None, "b")])
+    records_gap, _ = run(tmp_path / "gap", StubOcr("stub", {0: half90, 1: single95}), 2)
+    assert records_gap[1].issues and "jump from 91 to 95" in records_gap[1].issues[0]
+
+
+def test_sequence_check_flags_repeated_spread_even_with_missing_label(tmp_path):
+    half99 = OcrResult(pages=[PageText("left", None, "a"), PageText("right", "99", "b")])
+    records, _ = run(tmp_path, StubOcr("stub", {0: spread(98, 99), 1: half99}), 2)
+    assert records[1].issues and "repeated" in records[1].issues[0]

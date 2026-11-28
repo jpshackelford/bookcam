@@ -89,3 +89,17 @@ def test_slow_camera_still_captures_on_the_plateau_not_the_timeout():
     captures = [c for c in (detector.update(Observation(i * slow, ch, sh, 100.0, nov, payload=i))
                             for i, (ch, sh, nov) in enumerate(rows)) if c]
     assert len(captures) == 1 and captures[0].reason == "settled"
+
+
+def test_empty_desk_is_not_captured_before_or_after_book():
+    import numpy as np
+
+    frames, truth = build_footage([PageSpec(1, hold_s=1.0), PageSpec(2, blank=True, hold_s=1.0)])
+    h, w = frames[0].shape[:2]
+    # Warm wooden desk (BGR) before the book is placed, and dark desk after it is removed.
+    wood_desk = [np.full((h, w, 3), (45, 115, 195), np.uint8)] * 45
+    dark_desk = [np.full((h, w, 3), (40, 40, 40), np.uint8)] * 45
+    found = run_detector(wood_desk + frames + dark_desk)
+    assert len(found) == 2
+    assert found[0].frame_index >= len(wood_desk)
+    assert found[1].frame_index < len(wood_desk) + len(frames)

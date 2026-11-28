@@ -1,3 +1,3 @@
-from .base import OcrBackend, OcrResult, PageText
+from .base import Line, OcrBackend, OcrResult, PageText
 
-__all__ = ["OcrBackend", "OcrResult", "PageText"]
+__all__ = ["Line", "OcrBackend", "OcrResult", "PageText"]

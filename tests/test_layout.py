@@ -64,3 +64,47 @@ def test_low_confidence_text_is_flagged():
 def test_no_text_is_reported_not_crashed():
     result = layout_result([])
     assert result.pages[0].text == "" and "no text found" in result.issues
+
+
+def test_tilted_real_vision_spread_splits_and_extracts_corner_labels():
+    # Real Vision bounding boxes from a ~7 deg tilted spread (text anonymised).
+    # Note that LEFT HEADER (x1=0.5016) overlaps R body line 40 (x0=0.4983) in raw x,
+    # and corner label "97" sits lower in raw y than the first right-page body line.
+    lines = [
+        Line("96", 1.0, 0.1512, 0.0233, 0.1642, 0.0349),
+        Line("LEFT HEADER", 1.0, 0.4031, 0.0343, 0.5016, 0.084),
+        Line("L body line 02 sample text.", 1.0, 0.1472, 0.0429, 0.4991, 0.1164),
+        Line("L body line 03 sample text.", 1.0, 0.1474, 0.0635, 0.4959, 0.1326),
+        Line("L body line 04 sample text.", 1.0, 0.146, 0.0813, 0.4962, 0.1562),
+        Line("L body line 21 sample text.", 1.0, 0.1427, 0.4269, 0.4716, 0.4942),
+        Line("L body line 22 sample text.", 1.0, 0.1413, 0.4458, 0.4703, 0.5141),
+        Line("L body line 40 sample text.", 1.0, 0.1305, 0.7756, 0.4471, 0.8745),
+        Line("L body line 41 sample text.", 1.0, 0.1387, 0.7905, 0.4459, 0.89),
+        Line("L body line 42 sample text.", 1.0, 0.1392, 0.7995, 0.2566, 0.8574),
+        Line("RIGHT HEADER", 1.0, 0.5431, 0.0622, 0.6414, 0.0836),
+        Line("R body line 01 sample text.", 1.0, 0.5399, 0.0874, 0.9009, 0.1523),
+        Line("97", 1.0, 0.8895, 0.1047, 0.9026, 0.1143),
+        Line("R body line 03 sample text.", 1.0, 0.5371, 0.1072, 0.8983, 0.1738),
+        Line("R body line 04 sample text.", 1.0, 0.5358, 0.1284, 0.8981, 0.1933),
+        Line("R body line 21 sample text.", 1.0, 0.518, 0.47, 0.8714, 0.5246),
+        Line("R body line 22 sample text.", 1.0, 0.5165, 0.489, 0.87, 0.5442),
+        Line("R body line 40 sample text.", 1.0, 0.4983, 0.842, 0.8495, 0.9149),
+        Line("R body line 41 sample text.", 1.0, 0.5069, 0.8596, 0.8482, 0.9289),
+        Line("R body line 42 sample text.", 1.0, 0.5054, 0.8746, 0.6668, 0.9268),
+    ]
+    result = layout_result(lines)
+    assert [p.position for p in result.pages] == ["left", "right"]
+    assert [p.label for p in result.pages] == ["96", "97"]
+    assert result.legible and not result.issues
+    assert len(result.lines) == len(lines)
+
+
+def test_numbered_footnote_is_not_mistaken_for_a_page_number():
+    lines = [
+        Line("RUNNING HEADER", 1.0, 0.25, 0.05, 0.45, 0.07),
+        Line("Body line one.", 1.0, 0.10, 0.10, 0.45, 0.12),
+        Line("Body line two.", 1.0, 0.10, 0.13, 0.45, 0.15),
+        Line("11 See footnote reference here.", 1.0, 0.10, 0.90, 0.45, 0.92),
+    ]
+    result = layout_result(lines)
+    assert result.pages[0].label is None

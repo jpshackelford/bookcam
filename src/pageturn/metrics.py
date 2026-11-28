@@ -13,6 +13,7 @@ class Analysis:
     small: np.ndarray  # blurred low-res grayscale, for motion comparison
     sharpness: float
     ink: float  # how much darker the strongest strokes are than their surroundings (gray levels)
+    paper: float = 1.0  # fraction of center frame that looks like bright low-chroma paper
 
 
 def crop_roi(image: np.ndarray, roi: Roi | None) -> np.ndarray:
@@ -57,6 +58,21 @@ def ink_contrast(gray: np.ndarray) -> float:
     return float(np.searchsorted(cumulative, 0.99 * darker.size))
 
 
+def paper_fraction(bgr: np.ndarray, width: int = 320) -> float:
+    """Fraction of the center 70% of the frame that looks like paper (bright, low chroma in CIELAB).
+
+    Rejects empty wooden/dark desks and closed colored covers while still passing real blank pages.
+    """
+    h, w = bgr.shape[:2]
+    small = bgr if w <= width else cv2.resize(bgr, (width, max(1, round(h * width / w))), interpolation=cv2.INTER_AREA)
+    sh, sw = small.shape[:2]
+    center = small[int(0.15 * sh) : max(1, int(0.85 * sh)), int(0.15 * sw) : max(1, int(0.85 * sw))]
+    lab = cv2.cvtColor(center, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lightness = lab[:, :, 0] * (100.0 / 255.0)
+    chroma = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
+    return float(((lightness > 55.0) & (chroma < 22.0)).mean())
+
+
 class FrameAnalyzer:
     def __init__(self, roi: Roi | None = None, motion_width: int = 320, focus_width: int = 1280):
         self.roi = roi
@@ -64,10 +80,16 @@ class FrameAnalyzer:
         self.focus_width = focus_width
 
     def analyze(self, frame_bgr: np.ndarray) -> Analysis:
-        gray = cv2.cvtColor(crop_roi(frame_bgr, self.roi), cv2.COLOR_BGR2GRAY)
+        cropped = crop_roi(frame_bgr, self.roi)
+        gray = cv2.cvtColor(cropped, cv2.COLOR_BGR2GRAY)
         focus_gray = _resize_to_width(gray, self.focus_width)
         small = cv2.GaussianBlur(_resize_to_width(focus_gray, self.motion_width), (5, 5), 0)
-        return Analysis(small=small, sharpness=focus_measure(focus_gray), ink=ink_contrast(focus_gray))
+        return Analysis(
+            small=small,
+            sharpness=focus_measure(focus_gray),
+            ink=ink_contrast(focus_gray),
+            paper=paper_fraction(cropped, self.motion_width),
+        )
 
 
 def change_fraction(a: np.ndarray, b: np.ndarray, threshold: float = 14.0) -> float:
