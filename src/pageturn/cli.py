@@ -96,6 +96,15 @@ def cmd_scan(args: argparse.Namespace) -> None:
         lib_path = Path(args.library) if args.library else (out_dir.parent / "library.sqlite")
         library = BookLibrary(lib_path)
 
+    hand_detector = None
+    if args.hand_guard == "on":
+        from .hands import AppleHandDetector
+
+        hd = AppleHandDetector()
+        if hd.available:
+            hand_detector = hd
+            threading.Thread(target=hd.warm_up, name="hand-warmup", daemon=True).start()
+
     width, height = args.resolution
     source = open_source(args.source, width, height, args.fps, realtime=not args.fast)
     extra_note = ""
@@ -103,6 +112,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
         extra_note = f"; {args.second_opinion}: {verifier.name}"
         if escalator is not None:
             extra_note += f" -> {escalator.name}"
+    if hand_detector is not None:
+        extra_note += "; hand-guard: on"
     print(f"Source: {source.width}x{source.height} @ {source.fps:.0f} fps; engine: {primary.name}{extra_note}; output: {out_dir}")
 
     rotate = None if args.rotate == "auto" else int(args.rotate)
@@ -119,7 +130,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
         roi=args.roi, crop=args.crop, debug=args.debug,
         trace_path=Path(args.trace) if args.trace else None, idle_exit_s=args.idle_exit,
         rotate=rotate, orientation_detector=getattr(primary, "detect_orientation", None),
-        identify=args.identify, library=library,
+        identify=args.identify, library=library, hand_detector=hand_detector,
     )
     pipeline.on_result = scanner.on_result
     try:
@@ -244,6 +255,8 @@ def main() -> None:
     scan.add_argument("--crop", action="store_true", help="also crop saved images to --roi")
     scan.add_argument("--rotate", choices=["auto", "0", "90", "180", "270"], default="auto",
                       help="rotate preview and captures clockwise (default: auto-detect from text)")
+    scan.add_argument("--hand-guard", choices=["on", "off"], default="on",
+                      help="block capture when a hand is detected over the page (macOS Apple Vision; toggle with 'h')")
     scan.add_argument("--identify", action="store_true",
                       help="recognize known books via SQLite library or show checklist (covers, spine, title, copyright, TOC)")
     scan.add_argument("--library", help="SQLite library path (default <out_dir>/../library.sqlite)")

@@ -30,10 +30,13 @@ class Status:
     stage_subtitle: str = ""
     book_banner: str = ""
     checklist: list[tuple[str, str]] = field(default_factory=list)  # (label, "done"|"current"|"skipped"|"todo")
+    hand_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
     debug: dict[str, float] = field(default_factory=dict)
 
 
 def _banner(status: Status, now: float) -> tuple[str, str, tuple[int, int, int]]:
+    if status.hand_boxes:
+        return "REMOVE HAND", status.stage_title or "hand detected over page", RED
     if status.stage_title:
         if now - status.last_capture_t < 0.8:
             return "SAVED — NEXT", status.stage_title, GREEN
@@ -103,6 +106,12 @@ def render(frame: np.ndarray, status: Status, now: float) -> np.ndarray:
 
     if now - status.last_capture_t < FLASH_S:
         view = cv2.addWeighted(view, 0.5, np.full_like(view, 255), 0.5, 0)
+    vh, vw = view.shape[:2]
+    for x0, y0, x1, y1 in status.hand_boxes:
+        p0 = (int(round(x0 * vw)), int(round(y0 * vh)))
+        p1 = (int(round(x1 * vw)), int(round(y1 * vh)))
+        cv2.rectangle(view, p0, p1, RED, 4)
+        _text(view, "HAND", (p0[0] + 4, max(28, p0[1] - 8)), 0.7, color=RED, thickness=2)
     cv2.rectangle(view, (0, 0), (view.shape[1] - 1, view.shape[0] - 1), color, 14)
 
     canvas = np.zeros((BANNER_H + view.shape[0] + FOOTER_H, view.shape[1], 3), np.uint8)
@@ -175,7 +184,7 @@ def _draw_checklist(canvas: np.ndarray, status: Status, y0: int) -> None:
 
 
 class Window:
-    NAME = "pageturn  (r: rotate, Space: next/skip, Esc: quit)"
+    NAME = "pageturn  (r: rotate, h: hand-guard, Space: next/skip, Esc: quit)"
 
     def __init__(self) -> None:
         cv2.namedWindow(self.NAME, cv2.WINDOW_NORMAL)

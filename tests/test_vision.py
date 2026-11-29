@@ -48,3 +48,13 @@ def test_apple_vision_detect_orientation_all_four_rotations():
     assert ocr.detect_orientation(cv2.rotate(upright, cv2.ROTATE_90_CLOCKWISE)) == 3
     assert ocr.detect_orientation(cv2.rotate(upright, cv2.ROTATE_180)) == 2
     assert ocr.detect_orientation(cv2.rotate(upright, cv2.ROTATE_90_COUNTERCLOCKWISE)) == 1
+
+
+def test_apple_hand_detector_runs_cleanly_on_synthetic_spread():
+    from pageturn.hands import AppleHandDetector
+
+    detector = AppleHandDetector()
+    assert detector.available
+    detector.warm_up()
+    page = _synthetic_page("Clean printed text with no hand obscuring the words.")
+    assert detector.detect(page) == []

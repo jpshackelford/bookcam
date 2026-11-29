@@ -54,6 +54,7 @@ class Observation:
     paper: float = 1.0  # see metrics.paper_fraction (default 1.0 for pure numeric tests)
     allow_non_paper: bool = False  # True for dark/colored book covers and spines
     update_reference: bool = True  # False during cover/spine capture so sharpness ref stays page-calibrated
+    hand_present: bool = False  # True when a hand/finger is detected over the page
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,11 @@ class PageDetector:
     def _settle(self, obs: Observation) -> Capture | None:
         cfg = self.cfg
         assert self._settle_start is not None
+        if obs.hand_present:
+            # Never keep a hand-occluded frame as _best and never time out while a hand is present.
+            self._reset_settle()
+            self._settle_start = obs.t
+            return None
         self._recent.append((obs.t, obs.sharpness))
         while obs.t - self._recent[0][0] > cfg.peak_window_s:
             self._recent.popleft()

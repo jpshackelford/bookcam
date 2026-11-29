@@ -31,6 +31,14 @@ overhead camera. `pageturn` auto-detects text orientation on the first still pag
 the live preview and saved JPEGs upright (`--rotate auto|0|90|180|270`; press `r` anytime to
 rotate 90° manually).
 
+### Real-time local hand guard (`--hand-guard`)
+On macOS, `pageturn` runs Apple Vision's Neural Engine hand-pose detector
+(`VNDetectHumanHandPoseRequest`, ~14 ms/frame, zero extra model downloads) while a page is
+settling. If a hand or thumb is resting on the page, capture is blocked, occluded frames are
+discarded, and the preview flashes a red **REMOVE HAND** banner with a bounding box around the
+hand (automatically disabled during **Spine** capture; toggle anytime with `h` or pass
+`--hand-guard off`).
+
 ### Book identification, SQLite library & visual checklist (`--identify`)
 ```bash
 uv run pageturn scan --source 0 --identify

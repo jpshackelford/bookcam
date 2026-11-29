@@ -121,3 +121,49 @@ def test_hand_wave_after_capture_does_not_double_capture():
     wave = [(0.45, 10000.0, 0.50)] * 5 + [(0.001, 42000.0, 0.005)] * 10
     caps = [c for c in _feed(detector, first_page + wave) if c]
     assert len(caps) == 1
+
+
+def test_hand_present_blocks_capture_and_discards_hand_frames():
+    detector = PageDetector()
+    # 120 frames = 4.0s (> max_settle_s=3.0s) with a hand resting on a sharp page: must never capture or time out.
+    # Give the hand frames higher sharpness (99999) than the clean frames (42000) to prove they are discarded from _best.
+    caps = []
+    for i in range(120):
+        c = detector.update(Observation(i / FPS, 0.0, 99999.0, 100.0, None, payload=i, hand_present=True))
+        if c:
+            caps.append(c)
+    assert caps == []
+    assert detector.phase is Phase.SETTLING
+
+    # Once the hand leaves, settling starts fresh and captures a hand-free frame.
+    for i in range(120, 150):
+        c = detector.update(Observation(i / FPS, 0.0, 42000.0, 100.0, None, payload=i, hand_present=False))
+        if c:
+            caps.append(c)
+    assert len(caps) == 1
+    assert caps[0].reason == "settled"
+    assert caps[0].payload >= 120
+
+
+def test_rotate_box_cw_and_ui_hand_overlay():
+    import numpy as np
+    from pageturn.hands import rotate_box_cw
+    from pageturn.ui import RED, Status, _banner, render
+
+    box = (0.1, 0.2, 0.3, 0.6)
+    assert rotate_box_cw(box, 0) == box
+    assert rotate_box_cw(box, 1) == (0.4, 0.1, 0.8, 0.3)
+    assert rotate_box_cw(box, 2) == (0.7, 0.4, 0.9, 0.8)
+    assert rotate_box_cw(box, 3) == (0.2, 0.7, 0.6, 0.9)
+    # 4 quarter-turns return to original (within float precision).
+    b = box
+    for _ in range(4):
+        b = rotate_box_cw(b, 1)
+    assert all(abs(a - c) < 1e-9 for a, c in zip(b, box))
+
+    status = Status(phase=Phase.SETTLING, hand_boxes=[box])
+    title, _, color = _banner(status, 10.0)
+    assert title == "REMOVE HAND"
+    assert color == RED
+    canvas = render(np.full((480, 640, 3), 240, np.uint8), status, 10.0)
+    assert canvas.shape[2] == 3

@@ -10,6 +10,7 @@ import numpy as np
 
 from .cues import Cues
 from .detector import DetectorConfig, Observation, PageDetector, Phase
+from .hands import rotate_box_cw
 from .metadata import FRONTMATTER_ROLES, IDENTIFY_STAGES, IdentifyStage, is_end_of_toc
 from .metrics import FrameAnalyzer, Roi, change_fraction, crop_roi, rotate_cw
 from .pipeline import CaptureRecord, Pipeline
@@ -33,6 +34,7 @@ class Scanner:
         orientation_detector: Callable[[np.ndarray], int | None] | None = None,
         identify: bool = False,
         library=None,
+        hand_detector=None,
     ):
         self.source = source
         self.pipeline = pipeline
@@ -66,11 +68,16 @@ class Scanner:
             # Wait for the operator to place the cover (or press 'c') rather than capturing an empty desk.
             self.detector.phase = Phase.WAIT_TURN
 
+        self.hand_detector = hand_detector
+        self.hand_guard_enabled = hand_detector is not None and getattr(hand_detector, "available", True)
+        self._hand_boxes = []
+        self._last_hand_check_t = -1e9
+
         self.status = Status()
         self._trace_file = open(trace_path, "w", newline="") if trace_path else None
         self._trace = csv.writer(self._trace_file) if self._trace_file else None
         if self._trace:
-            self._trace.writerow(["t", "change", "sharpness", "ink", "novelty", "paper", "phase"])
+            self._trace.writerow(["t", "change", "sharpness", "ink", "novelty", "paper", "hand", "phase"])
 
     @property
     def current_stage(self) -> IdentifyStage | None:
@@ -299,7 +306,26 @@ class Scanner:
             novelty = None if captured_small is None else change_fraction(captured_small, analysis.small)
 
             stage = self.current_stage
+            role = stage.role if stage else "body"
             allow_non_paper = bool(stage and stage.allow_non_paper)
+            check_hand = (
+                self.hand_guard_enabled
+                and self.hand_detector is not None
+                and role != "spine"
+                and self.detector.phase is not Phase.WAIT_TURN
+                and (self.detector.phase is Phase.SETTLING or change <= self.detector.cfg.still_threshold)
+            )
+            if check_hand:
+                now_m = time.monotonic()
+                # Check every candidate settling frame when clean so no occluded frame can enter _best;
+                # while a hand is already flagged, re-check at ~12 Hz until it leaves.
+                if not self._hand_boxes or (now_m - self._last_hand_check_t) >= 0.08:
+                    self._hand_boxes = self.hand_detector.detect(frame.image)
+                    self._last_hand_check_t = now_m
+            else:
+                self._hand_boxes = []
+            hand_present = bool(self._hand_boxes)
+
             capture = self.detector.update(
                 Observation(
                     frame.t, change, analysis.sharpness, analysis.ink, novelty,
@@ -307,9 +333,11 @@ class Scanner:
                     paper=analysis.paper,
                     allow_non_paper=allow_non_paper,
                     update_reference=not allow_non_paper,
+                    hand_present=hand_present,
                 )
             )
             if capture:
+                self._hand_boxes = []
                 image, small = capture.payload
                 captured_small = small
                 last_activity = time.monotonic()
@@ -320,7 +348,8 @@ class Scanner:
 
             if self._trace:
                 self._trace.writerow([f"{frame.t:.3f}", f"{change:.5f}", f"{analysis.sharpness:.1f}", f"{analysis.ink:.1f}",
-                                      "" if novelty is None else f"{novelty:.5f}", f"{analysis.paper:.3f}", self.detector.phase.value])
+                                      "" if novelty is None else f"{novelty:.5f}", f"{analysis.paper:.3f}",
+                                      int(hand_present), self.detector.phase.value])
 
             stage = self.current_stage
             self.status.phase = self.detector.phase
@@ -332,10 +361,15 @@ class Scanner:
             self.status.stage_title = stage.title if stage else ""
             self.status.stage_subtitle = stage.subtitle if stage else ""
             self.status.checklist, self.status.book_banner = self._checklist_snapshot()
+            steps = self.cw_steps
+            self.status.hand_boxes = [
+                rotate_box_cw((b.x0, b.y0, b.x1, b.y1), steps) for b in self._hand_boxes
+            ]
             if self.debug:
                 self.status.debug = {"change": change, "sharp": analysis.sharpness,
                                      "ref": self.detector.reference or 0.0, "ink": analysis.ink,
-                                     "paper": analysis.paper, "rot": float(self.cw_steps * 90)}
+                                     "paper": analysis.paper, "hand": float(len(self._hand_boxes)),
+                                     "rot": float(steps * 90)}
             if self.window:
                 preview = rotate_cw(frame.image, self.cw_steps)
                 if not self.window.show(render(preview, self.status, time.monotonic())):
@@ -343,6 +377,11 @@ class Scanner:
                 key = getattr(self.window, "last_key", -1)
                 if key == ord("r"):
                     self.rotate_90()
+                elif key == ord("h") and self.hand_detector is not None:
+                    self.hand_guard_enabled = not self.hand_guard_enabled
+                    if not self.hand_guard_enabled:
+                        self._hand_boxes = []
+                    print(f"Hand guard: {'ON' if self.hand_guard_enabled else 'OFF'}")
                 elif key in (32, 13, 10) and self.current_stage is not None:
                     self.advance_stage(reason="done" if self.current_stage.multi else "skipped")
                 elif key == ord("c") and self.current_stage is not None:
