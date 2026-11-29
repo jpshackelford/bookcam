@@ -181,10 +181,14 @@ def extract_toc(text: str) -> list[TocEntry]:
         line = raw.strip()
         if not line or re.fullmatch(r"(?:table\s+of\s+)?contents", line, flags=re.IGNORECASE):
             continue
-        m = re.match(r"^(.+?)(?:\s*\.{2,}\s*|\s+)(\d{1,4}|[ivxlcdm]{1,6})$", line, flags=re.IGNORECASE)
+        m = re.match(r"^(.+?)(\s*\.{2,}\s*|\s+)(\d{1,4}|[ivxlcdm]{1,6})$", line, flags=re.IGNORECASE)
         if m:
+            sep = m.group(2)
             title = re.sub(r"\s*\.{2,}\s*$", "", m.group(1)).strip(" -–—·.")
-            page = m.group(2).strip()
+            page = m.group(3).strip()
+            # Avoid treating trailing historical years (e.g. "18 June 1349") as page numbers unless leader dots exist.
+            if page.isdigit() and 1000 <= int(page) <= 2099 and "." not in sep:
+                continue
             if len(title) >= 2 and not re.fullmatch(r"\d+", title):
                 entries.append(TocEntry(title=title, page=page))
     return entries

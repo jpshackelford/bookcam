@@ -82,13 +82,12 @@ def cmd_scan(args: argparse.Namespace) -> None:
             escalator = _make_llm(esc_model, args.llm_base_url)
 
     metadata_llm = None
-    if args.identify and (args.llm_model or os.environ.get("GEMINI_API_KEY")):
+    if args.identify and (args.llm_model or args.second_opinion):
         from .ocr.llm import resolve_llm_config
 
         try:
             m, url, key, _ = resolve_llm_config(model=args.llm_model, base_url=args.llm_base_url)
-            if args.llm_model:  # only opt into LLM metadata when --llm-model is explicitly provided
-                metadata_llm = (m, url, key)
+            metadata_llm = (m, url, key)
         except ValueError:
             pass
 

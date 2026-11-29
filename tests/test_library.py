@@ -105,3 +105,23 @@ def test_ui_renders_book_checklist_overlay():
     canvas = render(frame, status, 10.0)
     assert canvas.shape[1] == 1100
     assert canvas.shape[0] > 600
+
+
+def test_spoken_flag_label_uses_role_or_printed_page_numbers(tmp_path):
+    from pageturn.pipeline import CaptureRecord
+    from pageturn.scanner import Scanner
+
+    cov = CaptureRecord(1, tmp_path / "c1.jpg", 100.0, False, role="front_cover")
+    assert Scanner._spoken_flag_label(cov) == "Check front cover"
+
+    spine = CaptureRecord(3, tmp_path / "c3.jpg", 100.0, False, role="spine")
+    assert Scanner._spoken_flag_label(spine) == "Check spine"
+
+    spread_rec = CaptureRecord(
+        12, tmp_path / "c12.jpg", 100.0, False, role="body",
+        result=OcrResult(pages=[PageText("left", "28", "a"), PageText("right", "29", "b")]),
+    )
+    assert Scanner._spoken_flag_label(spread_rec) == "Check pages 28 to 29"
+
+    unnumbered = CaptureRecord(13, tmp_path / "c13.jpg", 100.0, False, role="body")
+    assert Scanner._spoken_flag_label(unnumbered) == "Check capture 13"

@@ -143,3 +143,19 @@ def test_resolve_llm_config_supports_gemini_and_local(monkeypatch):
 
     m3, url3, key3, effort3 = resolve_llm_config(model="gemma3:4b", base_url="http://127.0.0.1:11434/v1")
     assert m3 == "gemma3:4b" and url3 == "http://127.0.0.1:11434/v1" and key3 == "local" and effort3 is None
+
+
+def test_resolve_llm_config_ignores_unrelated_llm_model_env(monkeypatch):
+    from pageturn.ocr.llm import GEMINI_OPENAI_BASE_URL, resolve_llm_config
+
+    for k in ("PAGETURN_LLM_API_KEY", "PAGETURN_LLM_MODEL", "PAGETURN_LLM_BASE_URL", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    # Simulate another tool (e.g. OpenHands) setting generic LLM_MODEL / LLM_BASE_URL in the shell
+    monkeypatch.setenv("LLM_MODEL", "litellm_proxy/unrelated-model")
+    monkeypatch.setenv("LLM_BASE_URL", "https://proxy.example.com")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+
+    m, url, key, _ = resolve_llm_config()
+    assert m == "gemini-flash-lite-latest"
+    assert url == GEMINI_OPENAI_BASE_URL
+    assert key == "gem-key"

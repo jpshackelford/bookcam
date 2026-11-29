@@ -83,10 +83,12 @@ def resolve_llm_config(
 ) -> tuple[str, str | None, str, str | None]:
     """Resolve (model, base_url, api_key, reasoning_effort) from flags and environment variables.
 
-    Supports GEMINI_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, and LLM_API_KEY/LLM_BASE_URL.
+    Only reads pageturn-specific vars (PAGETURN_LLM_*) and standard provider keys
+    (GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY) so unrelated shell vars like
+    LLM_MODEL/LLM_BASE_URL from other tools do not hijack scans.
     """
-    m = model or os.environ.get("LLM_MODEL")
-    url = base_url
+    m = model or os.environ.get("PAGETURN_LLM_MODEL")
+    url = base_url or os.environ.get("PAGETURN_LLM_BASE_URL")
     key = api_key or os.environ.get("PAGETURN_LLM_API_KEY")
     effort: str | None = None
 
@@ -99,7 +101,7 @@ def resolve_llm_config(
     elif url and "openrouter.ai" in url:
         key = key or os.environ.get("OPENROUTER_API_KEY")
     elif url:
-        key = key or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY") or "local"
+        key = key or os.environ.get("OPENAI_API_KEY") or "local"
     else:
         if os.environ.get("GEMINI_API_KEY") and (not m or m.startswith("gemini-")):
             m = m or "gemini-flash-lite-latest"
@@ -112,12 +114,9 @@ def resolve_llm_config(
         elif os.environ.get("OPENROUTER_API_KEY"):
             url = OPENROUTER_BASE_URL
             key = key or os.environ["OPENROUTER_API_KEY"]
-        elif os.environ.get("LLM_API_KEY"):
-            url = os.environ.get("LLM_BASE_URL")
-            key = key or os.environ["LLM_API_KEY"]
 
     if not m:
-        raise ValueError("Specify --llm-model (or set GEMINI_API_KEY / LLM_MODEL)")
+        raise ValueError("Specify --llm-model (or set GEMINI_API_KEY / PAGETURN_LLM_MODEL)")
     if not key:
         raise ValueError("Set GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or pass --llm-base-url for a local server")
     return m, url, key, effort
@@ -139,15 +138,20 @@ class LlmOcr:
         self.client = OpenAI(base_url=base_url, api_key=api_key, max_retries=3, timeout=180)
 
     def _call(self, messages: list[dict]) -> str:
-        kwargs: dict = {"model": self.model, "messages": messages, "temperature": 0}
+        kwargs: dict = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+        }
         if self.reasoning_effort:
             kwargs["reasoning_effort"] = self.reasoning_effort
         try:
             response = self.client.chat.completions.create(**kwargs)
         except Exception:
-            if "reasoning_effort" not in kwargs:
-                raise
+            # Retry without optional parameters if the server/model does not support them.
             kwargs.pop("reasoning_effort", None)
+            kwargs.pop("response_format", None)
             response = self.client.chat.completions.create(**kwargs)
         return response.choices[0].message.content or ""
 

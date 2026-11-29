@@ -119,3 +119,19 @@ def test_extract_metadata_with_local_llm():
     assert meta.year == 2001
     assert meta.isbn == ["9780306406157"]
     assert meta.extraction_method == "llm:test-local"
+
+
+def test_extract_toc_ignores_trailing_historical_years():
+    from pageturn.metadata import extract_toc
+
+    sample = (
+        "98. The ordinance of labourers, 18 June 1349\n"
+        "99. The statute of labourers, 1351\n"
+        "100. Introduction ... 12\n"
+        "101. Plague in Florence 24\n"
+    )
+    entries = extract_toc(sample)
+    assert [(e.title, e.page) for e in entries] == [
+        ("100. Introduction", "12"),
+        ("101. Plague in Florence", "24"),
+    ]

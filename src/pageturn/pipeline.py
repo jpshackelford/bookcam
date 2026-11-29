@@ -284,10 +284,11 @@ class Pipeline:
         refined = self.verifier.read(record.image_path)
         record.verifier_result = refined
         score = agreement(primary_res, refined)
+        # Covers/spines often have stylized fonts that Vision mangles while Flash-Lite reads cleanly;
+        # only escalate covers if Flash-Lite itself reports illegibility.
         needs_escalation = (
-            score < REFINE_MIN_AGREEMENT
-            or not refined.legible
-            or bool(record.issues)
+            not refined.legible
+            or (record.role not in COVER_ROLES and (score < REFINE_MIN_AGREEMENT or bool(record.issues)))
         )
         if not needs_escalation:
             record.result = OcrResult(
@@ -498,36 +499,48 @@ def refine_scan(
             return
         primary_res = rec.result
         primary_lines = primary_res.lines
-        refined = verifier.read(rec.image_path)
-        score = agreement(primary_res, refined)
-        needs_esc = score < REFINE_MIN_AGREEMENT or not refined.legible or bool(rec.issues)
-        if not needs_esc:
-            rec.result = OcrResult(pages=refined.pages, legible=True, issues=[], lines=refined.lines or primary_lines)
-            rec.issues = []
-            rec.notes.append(f"refined by {verifier.name} (agreement {score:.3f})")
-            with lock:
-                stats["refined"] += 1
-        elif escalator is not None:
-            esc = escalator.read(rec.image_path)
-            with lock:
-                stats["escalated"] += 1
-            if esc.legible:
-                rec.result = OcrResult(pages=esc.pages, legible=True, issues=[], lines=esc.lines or primary_lines)
+        # Clear stale backend errors from any prior failed run before re-evaluating.
+        prior_issues = [i for i in rec.issues if not i.startswith("OCR error:")]
+        rec.issues = prior_issues
+        try:
+            refined = verifier.read(rec.image_path)
+            score = agreement(primary_res, refined)
+            needs_esc = (
+                not refined.legible
+                or (rec.role not in COVER_ROLES and (score < REFINE_MIN_AGREEMENT or bool(prior_issues)))
+            )
+            if not needs_esc:
+                rec.result = OcrResult(pages=refined.pages, legible=True, issues=[], lines=refined.lines or primary_lines)
                 rec.issues = []
-                rec.notes.append(f"escalated to {escalator.name} (agreement {score:.3f})")
+                rec.notes.append(f"refined by {verifier.name} (agreement {score:.3f})")
+                with lock:
+                    stats["refined"] += 1
+            elif escalator is not None:
+                esc = escalator.read(rec.image_path)
+                with lock:
+                    stats["escalated"] += 1
+                if esc.legible:
+                    rec.result = OcrResult(pages=esc.pages, legible=True, issues=[], lines=esc.lines or primary_lines)
+                    rec.issues = []
+                    rec.notes.append(f"escalated to {escalator.name} (agreement {score:.3f})")
+                else:
+                    rec.issues = list(prior_issues) + [
+                        f"{escalator.name} marked page illegible (re-scan?): {'; '.join(esc.issues) or 'unreadable'}"
+                    ]
+                    with lock:
+                        stats["flagged"] += 1
             else:
-                rec.issues = list(rec.issues) + [
-                    f"{escalator.name} marked page illegible (re-scan?): {'; '.join(esc.issues) or 'unreadable'}"
-                ]
+                if refined.legible:
+                    rec.result = OcrResult(pages=refined.pages, legible=True, issues=[], lines=refined.lines or primary_lines)
+                if rec.role not in COVER_ROLES and score < REFINE_MIN_AGREEMENT:
+                    rec.issues.append(f"primary and {verifier.name} disagree (word similarity {score:.2f})")
+                elif not refined.legible:
+                    rec.issues.extend(refined.issues or [f"{verifier.name} marked page illegible"])
                 with lock:
                     stats["flagged"] += 1
-        else:
-            if refined.legible:
-                rec.result = OcrResult(pages=refined.pages, legible=True, issues=[], lines=refined.lines or primary_lines)
-            if score < REFINE_MIN_AGREEMENT:
-                rec.issues.append(f"primary and {verifier.name} disagree (word similarity {score:.2f})")
-            elif not refined.legible:
-                rec.issues.extend(refined.issues or [f"{verifier.name} marked page illegible"])
+        except Exception as e:
+            print(f"Refine failed for capture {rec.index}: {e}", file=sys.stderr)
+            rec.issues = list(prior_issues) + [f"OCR error: {e}"]
             with lock:
                 stats["flagged"] += 1
 
@@ -564,7 +577,21 @@ def refine_scan(
             curr.issues.append(problem)
 
     meta_path = scan_dir / "metadata.json"
-    metadata = BookMetadata.from_dict(json.loads(meta_path.read_text())) if meta_path.exists() else None
+    if any(r.role in FRONTMATTER_ROLES for r in records):
+        metadata = extract_metadata_heuristics(records)
+        if hasattr(verifier, "model") and hasattr(verifier, "client"):
+            try:
+                metadata = extract_metadata_with_llm(
+                    records,
+                    verifier.model,
+                    str(verifier.client.base_url) if verifier.client.base_url else None,
+                    verifier.client.api_key or "local",
+                )
+            except Exception as e:
+                print(f"LLM metadata refresh failed ({e}); using refined heuristics.", file=sys.stderr)
+        meta_path.write_text(json.dumps(metadata.to_dict(), indent=2))
+    else:
+        metadata = BookMetadata.from_dict(json.loads(meta_path.read_text())) if meta_path.exists() else None
 
     chunks = []
     if metadata is not None:

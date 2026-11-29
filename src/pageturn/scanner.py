@@ -61,6 +61,7 @@ class Scanner:
         self._toc_count = 0
         self._book_id: int | None = None
         self._book_banner = "NEW BOOK CHECKLIST" if identify else ""
+        self._last_api_error_say_t = -1e9
         if identify and IDENTIFY_STAGES[0].allow_non_paper:
             # Wait for the operator to place the cover (or press 'c') rather than capturing an empty desk.
             self.detector.phase = Phase.WAIT_TURN
@@ -172,8 +173,29 @@ class Scanner:
 
         threading.Thread(target=_probe, name="orient-probe", daemon=True).start()
 
+    @staticmethod
+    def _spoken_flag_label(record: CaptureRecord) -> str:
+        """Human-meaningful description for spoken flag alerts (never raw capture index when avoidable)."""
+        role_names = {
+            "front_cover": "front cover",
+            "back_cover": "back cover",
+            "spine": "spine",
+            "title_page": "title page",
+            "copyright_page": "copyright page",
+            "toc": "table of contents",
+        }
+        if record.role in role_names:
+            return f"Check {role_names[record.role]}"
+        lbls = sorted(set(record.labels))
+        if len(lbls) >= 2:
+            return f"Check pages {lbls[0]} to {lbls[-1]}"
+        if len(lbls) == 1:
+            return f"Check page {lbls[0]}"
+        return f"Check capture {record.index}"
+
     def on_result(self, record: CaptureRecord) -> None:
-        if record.result is not None and record.result.rotation_cw:
+        # Spine text is printed sideways (90°), so never let a spine capture flip the book orientation.
+        if record.role != "spine" and record.result is not None and record.result.rotation_cw:
             with self._orient_lock:
                 if self._auto_orient:
                     used_cw = self._capture_cw.get(record.index, 0)
@@ -185,11 +207,18 @@ class Scanner:
         if self.identify and record.result is not None:
             self._handle_identify_ocr(record)
         if record.needs_attention:
-            self.status.flag_text = f"CHECK capture {record.index}: {record.issues[-1]}"
-            self.status.flag_t = time.monotonic()
+            now = time.monotonic()
+            is_backend_err = all(i.startswith("OCR error:") for i in record.issues)
+            self.status.flag_text = f"CHECK {self._spoken_flag_label(record)[6:]}: {record.issues[-1]}"
+            self.status.flag_t = now
             self.cues.play("flag")
-            # Brief delay lets the flag buzz finish so the spoken alert is clearly audible.
-            self.cues.say(f"Check page {record.index}", delay_s=0.45)
+            if is_backend_err:
+                if now - self._last_api_error_say_t > 30.0:
+                    self._last_api_error_say_t = now
+                    self.cues.say("Cloud OCR error. Check console.", delay_s=0.45)
+            else:
+                # Brief delay lets the flag buzz finish so the spoken alert is clearly audible.
+                self.cues.say(self._spoken_flag_label(record), delay_s=0.45)
         role_note = "" if record.role == "body" else f" [{record.role}]"
         print(f"[{record.index:04d}]{role_note} read in {record.ocr_seconds:.1f}s"
               + (f"  FLAGGED: {'; '.join(record.issues)}" if record.issues else ""))
