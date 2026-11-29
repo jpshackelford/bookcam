@@ -136,3 +136,57 @@ def test_sequence_check_flags_repeated_spread_even_with_missing_label(tmp_path):
     half99 = OcrResult(pages=[PageText("left", None, "a"), PageText("right", "99", "b")])
     records, _ = run(tmp_path, StubOcr("stub", {0: spread(98, 99), 1: half99}), 2)
     assert records[1].issues and "repeated" in records[1].issues[0]
+
+
+def test_refine_mode_preserves_vision_lines_and_escalates_only_low_agreement(tmp_path):
+    from pageturn.ocr import Line, OcrResult, PageText
+
+    boxes = [Line("The quick brown fox jumps over the lazy dog", 1.0, 0.1, 0.2, 0.9, 0.25)]
+    # Page 1: Vision has 1 minor digit error -> Flash-Lite agrees at >0.94 -> refined cleanly, NO escalation
+    body_tail = "the chronicle reports that the quick brown fox jumps cleanly over the lazy dog every single winter morning across the northern valley"
+    vis_1 = OcrResult(pages=[PageText("single", "1", f"In 1969 {body_tail}")], lines=boxes)
+    lite_1 = OcrResult(pages=[PageText("single", "1", f"In 1369 {body_tail}")], lines=[])
+    # Page 2: Vision lost spine-edge words -> Flash-Lite disagrees (<0.94) -> escalates to Flash
+    vis_2 = OcrResult(pages=[PageText("single", "2", "chewed altitude lowing wilbert end eater ase se")], lines=boxes)
+    lite_2 = OcrResult(pages=[PageText("single", "2", "schewed multitude following two filbert bread weather house house")], lines=[])
+    flash_2 = OcrResult(pages=[PageText("single", "2", "eschewed multitude following two filbert bread weather house house")], lines=[])
+
+    primary = StubOcr("apple-vision", {1: vis_1, 2: vis_2})
+    verifier = StubOcr("llm:gemini-flash-lite-latest", {1: lite_1, 2: lite_2})
+    escalator = StubOcr("llm:gemini-flash-latest", {2: flash_2})
+
+    pipe = Pipeline(tmp_path, primary, verifier=verifier, verify_mode="refine", escalator=escalator, workers=1, pdf_layout=None)
+    pipe.submit(1, np.full((120, 160, 3), 240, np.uint8), sharpness=500.0, low_confidence=False)
+    pipe.submit(2, np.full((120, 160, 3), 240, np.uint8), sharpness=500.0, low_confidence=False)
+    records = pipe.close()
+
+    # Page 1 used Flash-Lite text, kept Vision lines, never called escalator
+    assert "1369" in records[0].result.full_text
+    assert len(records[0].result.lines) == 1
+    assert not records[0].needs_attention
+    assert any("refined by" in n for n in records[0].notes) and not any("escalated" in n for n in records[0].notes)
+    assert any("escalated to" in n for n in records[1].notes)
+
+    # Page 2 escalated to Flash, got "eschewed", kept Vision lines, cleared flag
+    assert "eschewed" in records[1].result.full_text
+    assert len(records[1].result.lines) == 1
+    assert not records[1].needs_attention
+
+
+def test_post_scan_refine_command_updates_text_and_rebuilds_pdf(tmp_path):
+    from pageturn.ocr import Line, OcrResult, PageText
+    from pageturn.pipeline import refine_scan
+
+    boxes = [Line("In 1969 the quick brown fox jumps over the lazy dog", 1.0, 0.1, 0.2, 0.9, 0.25)]
+    vis = OcrResult(pages=[PageText("single", "1", "In 1969 the chronicle reports that the quick brown fox jumps cleanly over the lazy dog every single winter morning across the northern valley")], lines=boxes)
+    pipe = Pipeline(tmp_path, StubOcr("apple-vision", {1: vis}), workers=1, pdf_layout="page")
+    pipe.submit(1, np.full((120, 160, 3), 240, np.uint8), sharpness=500.0, low_confidence=False)
+    pipe.close()
+    assert "1969" in (tmp_path / "book.txt").read_text()
+
+    lite = OcrResult(pages=[PageText("single", "1", "In 1369 the chronicle reports that the quick brown fox jumps cleanly over the lazy dog every single winter morning across the northern valley")], lines=[])
+    recs, stats = refine_scan(tmp_path, StubOcr("llm:flash-lite", {1: lite}), escalator=None, workers=1, pdf_layout="page")
+    assert stats["refined"] == 1 and stats["escalated"] == 0 and stats["flagged"] == 0
+    assert "1369" in (tmp_path / "book.txt").read_text()
+    assert len(recs[0].result.lines) == 1  # Vision boxes preserved
+    assert (tmp_path / "book.pdf").exists()

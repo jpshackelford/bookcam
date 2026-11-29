@@ -121,3 +121,25 @@ def test_parse_response_allows_unescaped_newlines_and_preamble():
     assert len(res.pages) == 1
     assert res.pages[0].label == "5"
     assert "Line one\nLine two" == res.pages[0].text
+
+
+def test_resolve_llm_config_supports_gemini_and_local(monkeypatch):
+    from pageturn.ocr.llm import GEMINI_OPENAI_BASE_URL, resolve_llm_config
+
+    for k in ("PAGETURN_LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    m, url, key, effort = resolve_llm_config()
+    assert m == "gemini-flash-lite-latest"
+    assert url == GEMINI_OPENAI_BASE_URL
+    assert key == "test-gem-key"
+    assert effort is None
+
+    m2, url2, key2, effort2 = resolve_llm_config(model="gemini-flash-latest")
+    assert m2 == "gemini-flash-latest"
+    assert url2 == GEMINI_OPENAI_BASE_URL
+    assert effort2 == "none"
+
+    m3, url3, key3, effort3 = resolve_llm_config(model="gemma3:4b", base_url="http://127.0.0.1:11434/v1")
+    assert m3 == "gemma3:4b" and url3 == "http://127.0.0.1:11434/v1" and key3 == "local" and effort3 is None

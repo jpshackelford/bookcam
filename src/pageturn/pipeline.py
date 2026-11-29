@@ -22,10 +22,11 @@ from .metadata import (
     extract_metadata_with_llm,
 )
 from .metrics import rotate_cw
-from .ocr import OcrBackend, OcrResult
+from .ocr import Line, OcrBackend, OcrResult, PageText
 from .pdf import build_pdf
 
 MIN_AGREEMENT = 0.96  # below this word-level similarity, two engines are flagged as disagreeing
+REFINE_MIN_AGREEMENT = 0.94  # below this in refine mode, escalate to the stronger model
 
 
 @dataclass
@@ -125,11 +126,13 @@ class Pipeline:
         out_dir: Path,
         primary: OcrBackend,
         verifier: OcrBackend | None = None,
-        verify_mode: str = "compare",  # "compare": check every page; "escalate": re-read only flagged pages
+        verify_mode: str = "compare",  # "compare", "escalate", or "refine" (primary + verifier + optional escalator)
         workers: int = 2,
         on_result: Callable[[CaptureRecord], None] | None = None,
         pdf_layout: str | None = "page",
         metadata_llm: tuple[str, str | None, str] | None = None,
+        escalator: OcrBackend | None = None,
+        library=None,
     ):
         self.verify_mode = verify_mode
         self.out_dir = out_dir
@@ -137,6 +140,10 @@ class Pipeline:
         self.pages_dir.mkdir(parents=True, exist_ok=True)
         self.primary = primary
         self.verifier = verifier
+        self.escalator = escalator
+        self.library = library
+        self.book_id: int | None = None
+        self.checklist_state: dict[str, str] = {}
         self.on_result = on_result
         self.pdf_layout = pdf_layout
         self.metadata_llm = metadata_llm
@@ -219,6 +226,8 @@ class Pipeline:
                     )
             elif self.verifier is not None and self.verify_mode == "escalate" and record.issues:
                 self._escalate(record)
+            elif self.verifier is not None and self.verify_mode == "refine":
+                self._refine(record)
             if record.low_confidence_capture:
                 record.issues.append("page never fully settled before capture")
         except Exception as e:  # surfaced as a flag on the page, and printed
@@ -251,15 +260,91 @@ class Pipeline:
     def _escalate(self, record: CaptureRecord) -> None:
         assert self.verifier is not None
         original_issues = record.issues
+        primary_lines = record.result.lines if record.result else []
         escalated = self.verifier.read(record.image_path)
         record.verifier_result = escalated
         if escalated.legible:
+            if not escalated.lines and primary_lines:
+                escalated = OcrResult(
+                    pages=escalated.pages, legible=True, issues=[], lines=primary_lines,
+                    rotation_cw=escalated.rotation_cw,
+                )
             record.notes.append(
                 f"re-read by {self.verifier.name} because {self.primary.name} reported: {'; '.join(original_issues)}"
             )
             record.result, record.issues = escalated, []
         else:
             record.issues = original_issues + [f"{self.verifier.name} also could not read it: {'; '.join(escalated.issues)}"]
+
+    def _refine(self, record: CaptureRecord) -> None:
+        """Use verifier (e.g. Gemini Flash-Lite) as primary text, keeping Vision lines; escalate problems."""
+        assert self.verifier is not None and record.result is not None
+        primary_res = record.result
+        primary_lines = primary_res.lines
+        refined = self.verifier.read(record.image_path)
+        record.verifier_result = refined
+        score = agreement(primary_res, refined)
+        needs_escalation = (
+            score < REFINE_MIN_AGREEMENT
+            or not refined.legible
+            or bool(record.issues)
+        )
+        if not needs_escalation:
+            record.result = OcrResult(
+                pages=refined.pages,
+                legible=True,
+                issues=[],
+                lines=refined.lines or primary_lines,
+                rotation_cw=primary_res.rotation_cw,
+            )
+            record.notes.append(f"refined by {self.verifier.name} (agreement {score:.3f})")
+            return
+
+        if self.escalator is not None:
+            esc = self.escalator.read(record.image_path)
+            if esc.legible:
+                record.result = OcrResult(
+                    pages=esc.pages,
+                    legible=True,
+                    issues=[],
+                    lines=esc.lines or primary_lines,
+                    rotation_cw=primary_res.rotation_cw,
+                )
+                record.issues = []
+                record.notes.append(
+                    f"escalated to {self.escalator.name} ({self.primary.name}/{self.verifier.name} agreement {score:.3f})"
+                )
+                return
+            record.issues = list(record.issues) + [
+                f"{self.escalator.name} marked page illegible (re-scan?): {'; '.join(esc.issues) or 'unreadable'}"
+            ]
+            return
+
+        # No escalator configured: keep refined text if legible, but flag low agreement or illegibility.
+        if refined.legible:
+            record.result = OcrResult(
+                pages=refined.pages,
+                legible=True,
+                issues=[],
+                lines=refined.lines or primary_lines,
+                rotation_cw=primary_res.rotation_cw,
+            )
+        if score < REFINE_MIN_AGREEMENT:
+            record.issues.append(
+                f"{self.primary.name} and {self.verifier.name} disagree (word similarity {score:.2f})"
+            )
+        elif not refined.legible:
+            record.issues.extend(refined.issues or [f"{self.verifier.name} marked page illegible"])
+
+    def reclassify_role(self, index: int, new_role: str) -> None:
+        """Update a capture's role (e.g. when end-of-TOC promotes a capture to 'body') and rewrite its JSON."""
+        with self._lock:
+            rec = self._records.get(index)
+            if rec is None or rec.role == new_role:
+                return
+            rec.role = new_role
+            rec.notes.append(f"role updated to {new_role}")
+        self._write_record(rec)
 
     def _write_record(self, record: CaptureRecord) -> None:
         data = {
@@ -331,4 +416,176 @@ class Pipeline:
                 metadata=self.metadata,
                 layout=self.pdf_layout,
             )
+        if self.library is not None and records:
+            from .library import make_fingerprint
+
+            fp_texts = [
+                r.result.full_text
+                for r in records
+                if r.role in FRONTMATTER_ROLES and r.result is not None and r.result.full_text.strip()
+            ]
+            fp = make_fingerprint(fp_texts) if fp_texts else ""
+            if self.book_id is None:
+                self.book_id = self.library.create_book(
+                    scan_dir=self.out_dir,
+                    metadata=self.metadata,
+                    checklist=self.checklist_state,
+                    fingerprint=fp,
+                )
+            else:
+                self.library.update_book(
+                    self.book_id,
+                    metadata=self.metadata,
+                    checklist=self.checklist_state,
+                    fingerprint=fp,
+                    scan_dir=self.out_dir,
+                )
+            for r in records:
+                lbls = [str(x) for x in r.labels]
+                self.library.record_capture(self.book_id, r.index, r.role, lbls, r.image_path.name)
         return records
+
+
+def refine_scan(
+    scan_dir: Path,
+    verifier: OcrBackend,
+    escalator: OcrBackend | None = None,
+    workers: int = 4,
+    pdf_layout: str | None = "page",
+) -> tuple[list[CaptureRecord], dict[str, int]]:
+    """Refine an existing scan folder using verifier (e.g. Flash-Lite) + selective escalator (e.g. Flash).
+
+    Preserves Apple Vision's per-line bounding boxes for PDF text alignment and gutter splitting.
+    """
+    pages_dir = scan_dir / "pages"
+    json_paths = sorted(pages_dir.glob("capture_*.json"))
+    if not json_paths:
+        raise FileNotFoundError(f"No capture_*.json files in {pages_dir}")
+
+    records: list[CaptureRecord] = []
+    for jp in json_paths:
+        data = json.loads(jp.read_text())
+        pages = [PageText(p["position"], p.get("label"), p.get("text", "")) for p in data.get("pages", [])]
+        lines = [
+            Line(
+                text=ln["text"],
+                confidence=float(ln.get("confidence", 1.0)),
+                x0=float(ln["box"]["x0"]),
+                y0=float(ln["box"]["y0"]),
+                x1=float(ln["box"]["x1"]),
+                y1=float(ln["box"]["y1"]),
+            )
+            for ln in data.get("lines", [])
+        ]
+        res = OcrResult(pages=pages, legible=not data.get("issues"), issues=list(data.get("issues", [])), lines=lines)
+        records.append(CaptureRecord(
+            index=int(data["capture"]),
+            image_path=pages_dir / data["image"],
+            sharpness=float(data.get("sharpness", 0.0)),
+            low_confidence_capture=False,
+            result=res,
+            issues=list(data.get("issues", [])),
+            notes=list(data.get("notes", [])),
+            ocr_seconds=float(data.get("ocr_seconds", 0.0)),
+            role=data.get("role", "body"),
+        ))
+
+    stats = {"total": len(records), "refined": 0, "escalated": 0, "flagged": 0}
+    lock = threading.Lock()
+
+    def _one(rec: CaptureRecord) -> None:
+        if rec.result is None or not rec.image_path.exists():
+            return
+        primary_res = rec.result
+        primary_lines = primary_res.lines
+        refined = verifier.read(rec.image_path)
+        score = agreement(primary_res, refined)
+        needs_esc = score < REFINE_MIN_AGREEMENT or not refined.legible or bool(rec.issues)
+        if not needs_esc:
+            rec.result = OcrResult(pages=refined.pages, legible=True, issues=[], lines=refined.lines or primary_lines)
+            rec.issues = []
+            rec.notes.append(f"refined by {verifier.name} (agreement {score:.3f})")
+            with lock:
+                stats["refined"] += 1
+        elif escalator is not None:
+            esc = escalator.read(rec.image_path)
+            with lock:
+                stats["escalated"] += 1
+            if esc.legible:
+                rec.result = OcrResult(pages=esc.pages, legible=True, issues=[], lines=esc.lines or primary_lines)
+                rec.issues = []
+                rec.notes.append(f"escalated to {escalator.name} (agreement {score:.3f})")
+            else:
+                rec.issues = list(rec.issues) + [
+                    f"{escalator.name} marked page illegible (re-scan?): {'; '.join(esc.issues) or 'unreadable'}"
+                ]
+                with lock:
+                    stats["flagged"] += 1
+        else:
+            if refined.legible:
+                rec.result = OcrResult(pages=refined.pages, legible=True, issues=[], lines=refined.lines or primary_lines)
+            if score < REFINE_MIN_AGREEMENT:
+                rec.issues.append(f"primary and {verifier.name} disagree (word similarity {score:.2f})")
+            elif not refined.legible:
+                rec.issues.extend(refined.issues or [f"{verifier.name} marked page illegible"])
+            with lock:
+                stats["flagged"] += 1
+
+        data = {
+            "notes": rec.notes,
+            "capture": rec.index,
+            "role": rec.role,
+            "image": rec.image_path.name,
+            "sharpness": rec.sharpness,
+            "engine": verifier.name,
+            "ocr_seconds": round(rec.ocr_seconds, 2),
+            "issues": rec.issues,
+            "pages": [vars(p) for p in rec.result.pages],
+            "lines": [
+                {
+                    "text": ln.text,
+                    "confidence": round(ln.confidence, 4),
+                    "box": {"x0": round(ln.x0, 4), "y0": round(ln.y0, 4), "x1": round(ln.x1, 4), "y1": round(ln.y1, 4)},
+                }
+                for ln in rec.result.lines
+            ],
+        }
+        rec.image_path.with_suffix(".json").write_text(json.dumps(data, indent=2))
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="refine") as pool:
+        list(pool.map(_one, records))
+
+    # Re-run sequence check on refined body pages
+    for prev, curr in zip(records, records[1:]):
+        problem, note = sequence_check(prev, curr)
+        if note and note not in curr.notes:
+            curr.notes.append(note)
+        if problem and problem not in curr.issues:
+            curr.issues.append(problem)
+
+    meta_path = scan_dir / "metadata.json"
+    metadata = BookMetadata.from_dict(json.loads(meta_path.read_text())) if meta_path.exists() else None
+
+    chunks = []
+    if metadata is not None:
+        chunks.append(metadata.format_header())
+    for r in records:
+        if r.result is None:
+            continue
+        role_tag = "" if r.role == "body" else f" {r.role}"
+        for page in r.result.pages:
+            label = f" (printed page {page.label})" if page.label else ""
+            chunks.append(f"<!-- capture {r.index}{role_tag} {page.position}{label} -->\n{page.text}")
+    (scan_dir / "book.txt").write_text("\n\n".join(chunks) + "\n")
+
+    flagged = [r for r in records if r.needs_attention]
+    stats["flagged"] = len(flagged)
+    (scan_dir / "flagged.json").write_text(json.dumps(
+        [{"capture": r.index, "role": r.role, "image": r.image_path.name, "issues": r.issues} for r in flagged],
+        indent=2,
+    ))
+
+    if pdf_layout and any(r.image_path.exists() for r in records):
+        build_pdf(records, scan_dir / "book.pdf", metadata=metadata, layout=pdf_layout)
+
+    return records, stats

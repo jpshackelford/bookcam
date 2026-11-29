@@ -10,7 +10,7 @@ import numpy as np
 
 from .cues import Cues
 from .detector import DetectorConfig, Observation, PageDetector, Phase
-from .metadata import IDENTIFY_STAGES, IdentifyStage
+from .metadata import FRONTMATTER_ROLES, IDENTIFY_STAGES, IdentifyStage, is_end_of_toc
 from .metrics import FrameAnalyzer, Roi, change_fraction, crop_roi, rotate_cw
 from .pipeline import CaptureRecord, Pipeline
 from .ui import Status, Window, render
@@ -32,6 +32,7 @@ class Scanner:
         rotate: int | None = None,
         orientation_detector: Callable[[np.ndarray], int | None] | None = None,
         identify: bool = False,
+        library=None,
     ):
         self.source = source
         self.pipeline = pipeline
@@ -53,7 +54,13 @@ class Scanner:
         self._capture_cw: dict[int, int] = {}
 
         self.identify = identify
+        self.library = library
+        self._stage_lock = threading.Lock()
         self._stage_idx = 0 if identify else len(IDENTIFY_STAGES)
+        self._checklist: dict[str, str] = {s.role: "todo" for s in IDENTIFY_STAGES}
+        self._toc_count = 0
+        self._book_id: int | None = None
+        self._book_banner = "NEW BOOK CHECKLIST" if identify else ""
         if identify and IDENTIFY_STAGES[0].allow_non_paper:
             # Wait for the operator to place the cover (or press 'c') rather than capturing an empty desk.
             self.detector.phase = Phase.WAIT_TURN
@@ -66,21 +73,53 @@ class Scanner:
 
     @property
     def current_stage(self) -> IdentifyStage | None:
-        if self._stage_idx < len(IDENTIFY_STAGES):
-            return IDENTIFY_STAGES[self._stage_idx]
-        return None
+        with self._stage_lock:
+            if self._stage_idx < len(IDENTIFY_STAGES):
+                return IDENTIFY_STAGES[self._stage_idx]
+            return None
 
     @property
     def current_role(self) -> str:
         stage = self.current_stage
         return stage.role if stage is not None else "body"
 
+    def _checklist_snapshot(self) -> tuple[list[tuple[str, str]], str]:
+        with self._stage_lock:
+            if not self.identify or self._stage_idx >= len(IDENTIFY_STAGES):
+                return [], ""
+            cur_role = IDENTIFY_STAGES[self._stage_idx].role
+            items: list[tuple[str, str]] = []
+            for s in IDENTIFY_STAGES:
+                label = s.title.title()
+                if s.role == "toc" and self._toc_count > 0:
+                    label = f"{label} ({self._toc_count}p)"
+                st = self._checklist.get(s.role, "todo")
+                if s.role == cur_role and st != "done":
+                    st = "current"
+                items.append((label, st))
+            return items, self._book_banner
+
+    def _skip_completed_stages_locked(self) -> None:
+        while self._stage_idx < len(IDENTIFY_STAGES):
+            role = IDENTIFY_STAGES[self._stage_idx].role
+            if self._checklist.get(role) == "done":
+                self._stage_idx += 1
+            else:
+                break
+
     def advance_stage(self, reason: str = "skipped") -> None:
-        stage = self.current_stage
-        if stage is None:
-            return
-        self._stage_idx += 1
-        nxt = self.current_stage
+        with self._stage_lock:
+            if self._stage_idx >= len(IDENTIFY_STAGES):
+                return
+            stage = IDENTIFY_STAGES[self._stage_idx]
+            if reason in ("captured", "done"):
+                self._checklist[stage.role] = "done"
+            elif self._checklist.get(stage.role) != "done":
+                self._checklist[stage.role] = "skipped"
+            self.pipeline.checklist_state = dict(self._checklist)
+            self._stage_idx += 1
+            self._skip_completed_stages_locked()
+            nxt = IDENTIFY_STAGES[self._stage_idx] if self._stage_idx < len(IDENTIFY_STAGES) else None
         if nxt is not None:
             print(f"Book ID: {stage.role} {reason} -> next: {nxt.title} ({nxt.subtitle})")
             if self.detector.captures == 0 and not nxt.allow_non_paper:
@@ -143,6 +182,8 @@ class Scanner:
                         self._cw_steps = target_cw
                         self._orientation_detected = True
                         print(f"Auto-orientation updated: rotating preview and captures {target_cw * 90}°")
+        if self.identify and record.result is not None:
+            self._handle_identify_ocr(record)
         if record.needs_attention:
             self.status.flag_text = f"CHECK capture {record.index}: {record.issues[-1]}"
             self.status.flag_t = time.monotonic()
@@ -152,6 +193,49 @@ class Scanner:
         role_note = "" if record.role == "body" else f" [{record.role}]"
         print(f"[{record.index:04d}]{role_note} read in {record.ocr_seconds:.1f}s"
               + (f"  FLAGGED: {'; '.join(record.issues)}" if record.issues else ""))
+
+    def _handle_identify_ocr(self, record: CaptureRecord) -> None:
+        assert record.result is not None
+        # 1. Check SQLite library to recognize a known book on early frontmatter captures.
+        if self.library is not None and record.role in FRONTMATTER_ROLES:
+            with self._stage_lock:
+                already_matched = self._book_id is not None
+            if not already_matched and record.result.full_text.strip():
+                found = self.library.identify_book(record.result.full_text)
+                if found is not None:
+                    entry, why = found
+                    with self._stage_lock:
+                        self._book_id = entry.id
+                        self.pipeline.book_id = entry.id
+                        for r, st in entry.checklist.items():
+                            if st == "done":
+                                self._checklist[r] = "done"
+                        self.pipeline.checklist_state = dict(self._checklist)
+                        self._book_banner = f"KNOWN: {entry.display_title} ({entry.body_captures}p)"
+                        self._skip_completed_stages_locked()
+                        done_all = self._stage_idx >= len(IDENTIFY_STAGES)
+                    print(f"Library match ({why}): {entry.display_title} (book #{entry.id}, {entry.body_captures} prior body captures)")
+                    if done_all:
+                        print("All checklist items already on file -> ready for body pages.")
+                        self.cues.say("Recognized book. Ready for body pages.", delay_s=0.35)
+                    else:
+                        self.cues.say("Recognized book.", delay_s=0.35)
+
+        # 2. Automatic end-of-TOC detection during multi-page TOC capture.
+        if record.role == "toc":
+            with self._stage_lock:
+                seen = self._toc_count
+            if is_end_of_toc(record.result, seen):
+                self.pipeline.reclassify_role(record.index, "body")
+                with self._stage_lock:
+                    self._checklist["toc"] = "done"
+                    self.pipeline.checklist_state = dict(self._checklist)
+                    self._stage_idx = len(IDENTIFY_STAGES)
+                print(f"[{record.index:04d}] End of table of contents detected -> reclassified as body page; starting body scan.")
+                self.cues.say("Table of contents complete.", delay_s=0.35)
+            else:
+                with self._stage_lock:
+                    self._toc_count += 1
 
     def _submit_capture(self, image: np.ndarray, sharpness: float, low_confidence: bool, note: str) -> None:
         index = self.detector.captures
@@ -218,6 +302,7 @@ class Scanner:
             self.status.flagged = self.pipeline.flagged_count
             self.status.stage_title = stage.title if stage else ""
             self.status.stage_subtitle = stage.subtitle if stage else ""
+            self.status.checklist, self.status.book_banner = self._checklist_snapshot()
             if self.debug:
                 self.status.debug = {"change": change, "sharp": analysis.sharpness,
                                      "ref": self.detector.reference or 0.0, "ink": analysis.ink,

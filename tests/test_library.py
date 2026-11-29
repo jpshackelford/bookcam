@@ -1,0 +1,107 @@
+import numpy as np
+
+from pageturn.library import BookLibrary, make_fingerprint
+from pageturn.metadata import BookMetadata, is_end_of_toc
+from pageturn.ocr import Line, OcrResult, PageText
+from pageturn.ui import Status, render
+
+
+def test_library_tracks_and_identifies_books_by_isbn_title_and_fingerprint(tmp_path):
+    lib = BookLibrary(tmp_path / "library.sqlite")
+    meta = BookMetadata(
+        title="The Medieval Plague Chronicles",
+        authors=["Jane Historian"],
+        publisher="Oxford University Press",
+        year=1994,
+        isbn=["9780306406157"],
+    )
+    fp = make_fingerprint(["The Medieval Plague Chronicles Jane Historian fourteenth century pestilence sources"])
+    book_id = lib.create_book(
+        scan_dir=tmp_path / "scan1",
+        metadata=meta,
+        checklist={
+            "front_cover": "done",
+            "back_cover": "done",
+            "spine": "done",
+            "title_page": "done",
+            "copyright_page": "done",
+            "toc": "done",
+        },
+        fingerprint=fp,
+    )
+    lib.record_capture(book_id, 1, "front_cover", [], "capture_0001.jpg")
+    lib.record_capture(book_id, 2, "body", ["10", "11"], "capture_0002.jpg")
+
+    # 1. Exact ISBN match
+    match = lib.identify_book("Random copyright text ISBN 978-0-306-40615-7 printed in UK")
+    assert match is not None and match[0].id == book_id and match[1] == "isbn"
+    assert match[0].body_captures == 1 and match[0].missing_roles == []
+
+    # 2. Title match without ISBN
+    match2 = lib.identify_book("THE MEDIEVAL PLAGUE CHRONICLES\nEdited by Jane Historian")
+    assert match2 is not None and match2[0].id == book_id and match2[1] == "title"
+
+    # 3. Unrelated book does not match
+    assert lib.identify_book("Introduction to Quantum Mechanics\nDavid Griffiths") is None
+
+    # 4. Update merges new ISBNs and preserves completed checklist entries
+    lib.update_book(book_id, metadata=BookMetadata(isbn=["0198534531"]), checklist={"front_cover": "skipped"})
+    updated = lib.get_book(book_id)
+    assert updated is not None
+    assert updated.checklist["front_cover"] == "done"
+    assert set(updated.isbn) == {"9780306406157", "0198534531"}
+    lib.close()
+
+
+def test_is_end_of_toc_handles_multipage_toc_and_detects_body_start():
+    toc_page_1 = OcrResult(pages=[PageText("single", "v", (
+        "Contents\n"
+        "Preface vii\n"
+        "1. Origins of the Crisis 1\n"
+        "2. Accounts from the Chroniclers 24\n"
+        "3. Medical Explanations 62\n"
+    ))])
+    toc_page_2 = OcrResult(pages=[PageText("single", "vi", (
+        "4. Civic Ordinances and Quarantine 98\n"
+        "5. Economic Consequences 134\n"
+        "6. Religious Responses 172\n"
+        "Bibliography 210\n"
+        "Index 224\n"
+    ))])
+    chapter_1_body = OcrResult(pages=[PageText("single", "1", (
+        "Chapter 1\n"
+        "The arrival of the pestilence in the autumn of 1347 transformed every parish in the realm.\n"
+        "Contemporary chroniclers recorded with astonishment how rapidly the contagion spread inland.\n"
+        "Merchants returning from Mediterranean ports brought stories of whole towns emptied in weeks.\n"
+        "Local magistrates scrambled to draft ordinances regulating markets, burials, and travel.\n"
+        "Yet neither medical treatises nor municipal statutes seemed capable of halting its advance.\n"
+        "By the following spring the mortality had reached even the most remote agricultural valleys.\n"
+    ))])
+
+    # Never end TOC before at least one TOC page has been seen
+    assert not is_end_of_toc(chapter_1_body, toc_pages_seen=0)
+    # Multi-page TOC continues cleanly
+    assert not is_end_of_toc(toc_page_1, toc_pages_seen=1)
+    assert not is_end_of_toc(toc_page_2, toc_pages_seen=1)
+    # Body prose / Chapter 1 triggers end-of-TOC
+    assert is_end_of_toc(chapter_1_body, toc_pages_seen=2)
+
+
+def test_ui_renders_book_checklist_overlay():
+    frame = np.full((600, 800, 3), 220, np.uint8)
+    status = Status(
+        stage_title="BACK COVER",
+        stage_subtitle="place back cover",
+        book_banner="NEW BOOK CHECKLIST",
+        checklist=[
+            ("Front Cover", "done"),
+            ("Back Cover", "current"),
+            ("Spine", "todo"),
+            ("Title Page", "todo"),
+            ("Copyright Page", "todo"),
+            ("Table Of Contents", "todo"),
+        ],
+    )
+    canvas = render(frame, status, 10.0)
+    assert canvas.shape[1] == 1100
+    assert canvas.shape[0] > 600

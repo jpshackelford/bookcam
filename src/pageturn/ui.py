@@ -28,6 +28,8 @@ class Status:
     flag_t: float = -1e9
     stage_title: str = ""
     stage_subtitle: str = ""
+    book_banner: str = ""
+    checklist: list[tuple[str, str]] = field(default_factory=list)  # (label, "done"|"current"|"skipped"|"todo")
     debug: dict[str, float] = field(default_factory=dict)
 
 
@@ -123,10 +125,53 @@ def render(frame: np.ndarray, status: Status, now: float) -> np.ndarray:
         canvas[footer_y:] = (35, 35, 35)
         _draw_queue_bar(canvas, status, footer_y + 18, FOOTER_H - 36)
 
+    if status.checklist:
+        _draw_checklist(canvas, status, BANNER_H + (44 if status.debug else 18))
+
     if status.debug:
         info = "  ".join(f"{k}={v:.3g}" for k, v in status.debug.items())
         _text(canvas, info, (16, BANNER_H + 30), 0.6)
     return canvas
+
+
+def _draw_checklist(canvas: np.ndarray, status: Status, y0: int) -> None:
+    """Draw a semi-transparent Book ID checklist card on the live preview until all boxes are ticked."""
+    x0 = 18
+    row_h = 34
+    header_h = 36
+    footer_h = 28
+    card_w = 340
+    card_h = header_h + row_h * len(status.checklist) + footer_h + 12
+    x1 = min(canvas.shape[1] - 18, x0 + card_w)
+    y1 = min(canvas.shape[0] - FOOTER_H - 12, y0 + card_h)
+    if y1 <= y0 + header_h:
+        return
+
+    roi = canvas[y0:y1, x0:x1]
+    overlay = np.full_like(roi, (24, 24, 24))
+    canvas[y0:y1, x0:x1] = cv2.addWeighted(roi, 0.28, overlay, 0.72, 0)
+    cv2.rectangle(canvas, (x0, y0), (x1, y1), TEAL, 2)
+
+    header = status.book_banner or "NEW BOOK CHECKLIST"
+    _text(canvas, header[:34], (x0 + 12, y0 + 26), 0.58, color=(180, 245, 255), thickness=1)
+    cv2.line(canvas, (x0 + 8, y0 + header_h), (x1 - 8, y0 + header_h), (90, 90, 90), 1)
+
+    y = y0 + header_h + 24
+    for label, state in status.checklist:
+        if y > y1 - footer_h:
+            break
+        if state == "done":
+            mark, color = "[x]", GREEN
+        elif state == "current":
+            mark, color = "[>]", AMBER
+        elif state == "skipped":
+            mark, color = "[-]", (145, 145, 145)
+        else:
+            mark, color = "[ ]", (230, 230, 230)
+        _text(canvas, f"{mark} {label}", (x0 + 14, y), 0.62, color=color, thickness=2 if state == "current" else 1)
+        y += row_h
+
+    _text(canvas, "c: capture now   Space: skip/done", (x0 + 12, y1 - 10), 0.48, color=(190, 190, 190), thickness=1)
 
 
 class Window:

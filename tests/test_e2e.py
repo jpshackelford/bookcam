@@ -189,3 +189,67 @@ def test_identify_mode_captures_frontmatter_metadata_and_pdf(tmp_path):
     # Verify UI renders queue progress bar and identify banner cleanly
     canvas = render(frames[0], Status(captures=5, ocr_queued=5, ocr_done=3, pending=2, stage_title="FRONT COVER", stage_subtitle="place front cover"), 10.0)
     assert canvas.shape[0] > 200 and canvas.shape[1] == 1100
+
+
+def test_known_book_recognition_skips_completed_checklist_to_body(tmp_path):
+    import cv2
+    import numpy as np
+    from pageturn.library import BookLibrary
+    from pageturn.metadata import BookMetadata
+    from pageturn.ocr import Line, OcrResult, PageText
+
+    lib = BookLibrary(tmp_path / "library.sqlite")
+    book_id = lib.create_book(
+        scan_dir=tmp_path / "prior_scan",
+        metadata=BookMetadata(title="The Known Treatise", isbn=["9780306406157"]),
+        checklist={
+            "front_cover": "done",
+            "back_cover": "done",
+            "spine": "done",
+            "title_page": "done",
+            "copyright_page": "done",
+            "toc": "done",
+        },
+    )
+
+    frames, _ = build_footage([PageSpec(1, hold_s=1.0), PageSpec(2, hold_s=1.0)])
+    h, w = frames[0].shape[:2]
+    desk = np.full((h, w, 3), (45, 115, 195), np.uint8)
+    cover = np.full((h, w, 3), (30, 35, 60), np.uint8)
+    cv2.putText(cover, "THE KNOWN TREATISE", (60, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (235, 235, 235), 2)
+
+    def _slide(src, dst, n=6):
+        out_f = []
+        for k in range(1, n + 1):
+            cut = int(w * k / (n + 1))
+            f = src.copy()
+            f[:, :cut] = dst[:, w - cut:]
+            out_f.append(f)
+        return out_f
+
+    video = tmp_path / "known.mp4"
+    write_video(str(video), [desk] * 15 + _slide(desk, cover) + [cover] * 35 + _slide(cover, frames[0]) + frames)
+
+    cover_res = OcrResult(
+        pages=[PageText("single", None, "THE KNOWN TREATISE\nISBN 978-0-306-40615-7")],
+        lines=[Line("THE KNOWN TREATISE", 1.0, 0.1, 0.2, 0.9, 0.3)],
+    )
+    ocr = StubOcr("stub", {1: cover_res, 2: spread(50, 51), 3: spread(52, 53)})
+    out = tmp_path / "rescan"
+    source = FileSource(str(video), realtime=False)
+    pipeline = Pipeline(out, ocr, workers=1, pdf_layout=None, library=lib)
+    cues = Cues(enabled=False)
+    # No keypresses at all: recognizing the book on capture 1 auto-skips the remaining checklist to body!
+    scanner = Scanner(source, pipeline, cues, None, DetectorConfig(), identify=True, library=lib)
+    pipeline.on_result = scanner.on_result
+    scanner.run()
+    scanner.close()
+    source.close()
+    records = pipeline.close()
+    cues.close()
+
+    assert [r.role for r in records] == ["front_cover", "body", "body"]
+    assert pipeline.book_id == book_id
+    entry = lib.get_book(book_id)
+    assert entry is not None and entry.body_captures == 2
+    lib.close()

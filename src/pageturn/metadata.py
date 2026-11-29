@@ -370,3 +370,47 @@ def extract_metadata_with_llm(
         frontmatter_images=base.frontmatter_images,
         extraction_method=f"llm:{model}",
     )
+
+
+_TOC_HEADER_RE = re.compile(r"^\s*(?:table\s+of\s+)?contents\s*$", re.IGNORECASE | re.MULTILINE)
+_BODY_START_RE = re.compile(
+    r"^\s*(?:chapter\s+(?:1|i|one)\b|part\s+(?:1|i|one)\b|introduction\b|preface\b|prologue\b)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def is_end_of_toc(result: Any, toc_pages_seen: int) -> bool:
+    """Detect when a capture taken during the multi-page TOC stage has crossed into body prose.
+
+    Requires at least one TOC page already captured so the first TOC page is never skipped.
+    """
+    if toc_pages_seen < 1 or result is None:
+        return False
+    text = (result.full_text or "").strip()
+    if not text:
+        return False
+    if _TOC_HEADER_RE.search(text[:300]):
+        return False
+
+    # Prefer raw Vision line geometry when available; fall back to text lines.
+    raw_lines = [ln.text.strip() for ln in getattr(result, "lines", []) if ln.text.strip()]
+    if not raw_lines:
+        raw_lines = [s.strip() for s in text.splitlines() if s.strip()]
+    if len(raw_lines) < 3:
+        return False
+
+    toc_entries = extract_toc(text)
+    toc_ratio = len(toc_entries) / max(len(raw_lines), 1)
+    prose_lines = sum(
+        1 for s in raw_lines
+        if len(s) >= 45 and not re.search(r"\s+(?:\d{1,4}|[ivxlcdm]{1,6})\s*$", s, re.IGNORECASE)
+    )
+    pages = getattr(result, "pages", [])
+    has_page_one = any(str(getattr(p, "label", "") or "").strip() == "1" for p in pages)
+    has_body_heading = bool(_BODY_START_RE.search(text[:400]))
+
+    if prose_lines >= 6 and toc_ratio < 0.20:
+        return True
+    if (has_page_one or has_body_heading) and prose_lines >= 3 and toc_ratio < 0.25:
+        return True
+    return False

@@ -6,6 +6,7 @@ pointing `base_url` at it.
 
 import base64
 import json
+import os
 import re
 from pathlib import Path
 
@@ -71,12 +72,84 @@ def parse_response(content: str) -> OcrResult:
     )
 
 
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+def resolve_llm_config(
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+) -> tuple[str, str | None, str, str | None]:
+    """Resolve (model, base_url, api_key, reasoning_effort) from flags and environment variables.
+
+    Supports GEMINI_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, and LLM_API_KEY/LLM_BASE_URL.
+    """
+    m = model or os.environ.get("LLM_MODEL")
+    url = base_url
+    key = api_key or os.environ.get("PAGETURN_LLM_API_KEY")
+    effort: str | None = None
+
+    if m and m.startswith("gemini-"):
+        url = url or GEMINI_OPENAI_BASE_URL
+        key = key or os.environ.get("GEMINI_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        # Disable thinking tokens on Gemini Flash so OCR output tokens are not inflated.
+        if "lite" not in m:
+            effort = "none"
+    elif url and "openrouter.ai" in url:
+        key = key or os.environ.get("OPENROUTER_API_KEY")
+    elif url:
+        key = key or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY") or "local"
+    else:
+        if os.environ.get("GEMINI_API_KEY") and (not m or m.startswith("gemini-")):
+            m = m or "gemini-flash-lite-latest"
+            url = GEMINI_OPENAI_BASE_URL
+            key = key or os.environ["GEMINI_API_KEY"]
+            if "lite" not in m:
+                effort = "none"
+        elif os.environ.get("OPENAI_API_KEY"):
+            key = key or os.environ["OPENAI_API_KEY"]
+        elif os.environ.get("OPENROUTER_API_KEY"):
+            url = OPENROUTER_BASE_URL
+            key = key or os.environ["OPENROUTER_API_KEY"]
+        elif os.environ.get("LLM_API_KEY"):
+            url = os.environ.get("LLM_BASE_URL")
+            key = key or os.environ["LLM_API_KEY"]
+
+    if not m:
+        raise ValueError("Specify --llm-model (or set GEMINI_API_KEY / LLM_MODEL)")
+    if not key:
+        raise ValueError("Set GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or pass --llm-base-url for a local server")
+    return m, url, key, effort
+
+
 class LlmOcr:
-    def __init__(self, model: str, base_url: str | None, api_key: str, max_side: int = 2560):
+    def __init__(
+        self,
+        model: str,
+        base_url: str | None,
+        api_key: str,
+        max_side: int = 2048,
+        reasoning_effort: str | None = None,
+    ):
         self.name = f"llm:{model}"
         self.model = model
         self.max_side = max_side
+        self.reasoning_effort = reasoning_effort
         self.client = OpenAI(base_url=base_url, api_key=api_key, max_retries=3, timeout=180)
+
+    def _call(self, messages: list[dict]) -> str:
+        kwargs: dict = {"model": self.model, "messages": messages, "temperature": 0}
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        try:
+            response = self.client.chat.completions.create(**kwargs)
+        except Exception:
+            if "reasoning_effort" not in kwargs:
+                raise
+            kwargs.pop("reasoning_effort", None)
+            response = self.client.chat.completions.create(**kwargs)
+        return response.choices[0].message.content or ""
 
     def read(self, image_path: Path) -> OcrResult:
         data_url = "data:image/jpeg;base64," + _encode(image_path, self.max_side)
@@ -86,9 +159,9 @@ class LlmOcr:
         ]}]
         last_error: Exception | None = None
         for _ in range(2):  # one retry for a malformed (non-JSON) reply
-            response = self.client.chat.completions.create(model=self.model, messages=messages, temperature=0)
+            content = self._call(messages)
             try:
-                return parse_response(response.choices[0].message.content or "")
+                return parse_response(content)
             except (json.JSONDecodeError, KeyError, TypeError) as e:
                 last_error = e
         raise RuntimeError(f"Model returned unparseable OCR output: {last_error}")

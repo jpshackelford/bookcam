@@ -119,17 +119,40 @@ def open_source(spec: str, width: int, height: int, fps: int, realtime: bool):
 
 
 def list_cameras(max_index: int = 8) -> list[str]:
+    macos_names = _macos_camera_names()
+    limit = len(macos_names) if macos_names else max_index
     lines = []
-    for i in range(max_index):
+    for i in range(limit):
         cap = cv2.VideoCapture(i)
         if cap.isOpened():
-            name = _device_name(i)
+            name = _device_name(i, macos_names)
             w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             lines.append(f"{i}: {name or 'camera'} ({w}x{h} default)")
         cap.release()
     return lines
 
 
-def _device_name(index: int) -> str | None:
+def _macos_camera_names() -> list[str]:
+    import sys
+
+    if sys.platform != "darwin":
+        return []
+    try:
+        import objc
+
+        ns: dict = {}
+        objc.loadBundle("AVFoundation", ns, bundle_path="/System/Library/Frameworks/AVFoundation.framework")
+        devices = sorted(
+            ns["AVCaptureDevice"].devicesWithMediaType_("vide"),
+            key=lambda d: str(d.uniqueID()),
+        )
+        return [str(d.localizedName()) for d in devices]
+    except Exception:
+        return []
+
+
+def _device_name(index: int, macos_names: list[str] | None = None) -> str | None:
+    if macos_names is not None and 0 <= index < len(macos_names):
+        return macos_names[index]
     path = Path(f"/sys/class/video4linux/video{index}/name")
     return path.read_text().strip() if path.exists() else None
