@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>Welcome</h1>
+  {% if user %}
+    <p>You are signed in. Create a personal access token on your <a href="/account">account page</a>
+       for use in the client app, or run <code>authsite login</code> in the client.</p>
+  {% else %}
+    <p>Sign in with Google, GitHub, or another provider to manage your access tokens.</p>
+    <a class="btn primary" href="/login">Sign in</a>
+  {% endif %}
+</div>
+{% endblock %}

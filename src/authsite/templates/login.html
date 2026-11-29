@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Sign in</h1>
+  {% for pid, name in providers %}
+    <a class="btn block" href="/auth/{{ pid }}/login?next={{ next | urlencode }}">Continue with {{ name }}</a>
+  {% else %}
+    <p class="error">No sign-in providers are configured.</p>
+  {% endfor %}
+</div>
+{% endblock %}
