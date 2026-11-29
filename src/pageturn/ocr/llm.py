@@ -35,6 +35,24 @@ Reply with JSON only, no code fence, in this shape:
 Set "legible" to false and describe the problem in "issues" if any text is cut off by the image edge,
 hidden by a hand or finger, blurred, glared out, or otherwise could not be read with full confidence."""
 
+PROOFREAD_PROMPT = """You are proofreading local OCR text against the photo of a book page.
+Compare the OCR text below against the photo and return ONLY the small errors that need fixing.
+Do NOT repeat unchanged text.
+
+Reply with JSON only, no code fence:
+{"replacements": [{"find": "exact wrong substring from OCR text", "replace": "exact corrected text"}],
+ "legible": true,
+ "issues": []}
+
+Set "legible" to false and describe the problem in "issues" if text is cut off, covered by a hand, blurred, or unreadable.
+
+Local OCR text:
+"""
+
+
+class RecitationBlockedError(RuntimeError):
+    """Raised when a cloud model refuses verbatim transcription via its recitation/content filter."""
+
 
 def _encode(image_path: Path, max_side: int) -> str:
     image = cv2.imread(str(image_path))
@@ -153,7 +171,12 @@ class LlmOcr:
             kwargs.pop("reasoning_effort", None)
             kwargs.pop("response_format", None)
             response = self.client.chat.completions.create(**kwargs)
-        return response.choices[0].message.content or ""
+        choice = response.choices[0]
+        content = choice.message.content or ""
+        finish = str(getattr(choice, "finish_reason", "") or "")
+        if not content.strip() and ("recitation" in finish.lower() or "content_filter" in finish.lower()):
+            raise RecitationBlockedError(f"Model blocked verbatim transcription ({finish})")
+        return content
 
     def read(self, image_path: Path) -> OcrResult:
         data_url = "data:image/jpeg;base64," + _encode(image_path, self.max_side)
@@ -169,3 +192,37 @@ class LlmOcr:
             except (json.JSONDecodeError, KeyError, TypeError) as e:
                 last_error = e
         raise RuntimeError(f"Model returned unparseable OCR output: {last_error}")
+
+    def proofread(self, image_path: Path, local_result: OcrResult) -> OcrResult:
+        """Patch local OCR text against the image without reciting the full page (avoids recitation filters)."""
+        data_url = "data:image/jpeg;base64," + _encode(image_path, self.max_side)
+        messages = [{"role": "user", "content": [
+            {"type": "text", "text": PROOFREAD_PROMPT + local_result.full_text},
+            {"type": "image_url", "image_url": {"url": data_url}},
+        ]}]
+        content = self._call(messages)
+        body = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+        if not body.startswith("{"):
+            start, end = body.find("{"), body.rfind("}")
+            if start != -1 and end > start:
+                body = body[start : end + 1]
+        data = json.loads(body, strict=False)
+        replacements = data.get("replacements") or []
+        new_pages: list[PageText] = []
+        for p in local_result.pages:
+            txt = p.text
+            for rep in replacements:
+                if not isinstance(rep, dict):
+                    continue
+                find = str(rep.get("find", ""))
+                replace = str(rep.get("replace", ""))
+                if find and find in txt:
+                    txt = txt.replace(find, replace, 1)
+            new_pages.append(PageText(position=p.position, label=p.label, text=txt))
+        return OcrResult(
+            pages=new_pages,
+            legible=bool(data.get("legible", True)),
+            issues=[str(i) for i in data.get("issues", [])],
+            lines=local_result.lines,
+            rotation_cw=local_result.rotation_cw,
+        )

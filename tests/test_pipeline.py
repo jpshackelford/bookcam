@@ -190,3 +190,50 @@ def test_post_scan_refine_command_updates_text_and_rebuilds_pdf(tmp_path):
     assert "1369" in (tmp_path / "book.txt").read_text()
     assert len(recs[0].result.lines) == 1  # Vision boxes preserved
     assert (tmp_path / "book.pdf").exists()
+
+
+def test_roman_numeral_labels_do_not_crash_pipeline_close_and_library(tmp_path):
+    from pageturn.library import BookLibrary
+
+    lib = BookLibrary(tmp_path / "library.sqlite")
+    roman = OcrResult(pages=[
+        PageText("left", "viii", "Preface left page text"),
+        PageText("right", "ix", "Preface right page text"),
+    ])
+    ocr = StubOcr("stub", {1: roman})
+    pipe = Pipeline(tmp_path / "scan", ocr, workers=1, pdf_layout=None, library=lib)
+    pipe.submit(1, np.full((120, 180, 3), 240, np.uint8), sharpness=50000.0, low_confidence=False, role="body")
+    records = pipe.close()
+    assert records[0].labels == []
+    assert records[0].all_labels == ["viii", "ix"]
+    assert len(lib.list_books()) == 1
+    lib.close()
+
+
+def test_refine_falls_back_to_proofread_on_recitation_block(tmp_path):
+    from pageturn.ocr.llm import RecitationBlockedError
+
+    class _RecitationVerifier:
+        name = "llm:gemini-flash-lite-latest"
+
+        def read(self, image_path):
+            raise RecitationBlockedError("Model blocked verbatim transcription (content_filter: RECITATION)")
+
+        def proofread(self, image_path, local_result):
+            patched = [PageText(p.position, p.label, p.text.replace("Bommary", "Rosemary")) for p in local_result.pages]
+            return OcrResult(pages=patched, legible=True, issues=[], lines=local_result.lines)
+
+    primary_res = OcrResult(pages=[PageText("single", None, "Edited by Bommary Horrox")])
+    pipe = Pipeline(
+        tmp_path / "scan",
+        StubOcr("vision", {1: primary_res}),
+        verifier=_RecitationVerifier(),
+        verify_mode="refine",
+        workers=1,
+        pdf_layout=None,
+    )
+    pipe.submit(1, np.full((120, 180, 3), 240, np.uint8), sharpness=50000.0, low_confidence=False, role="back_cover")
+    records = pipe.close()
+    assert not records[0].needs_attention
+    assert "Rosemary Horrox" in records[0].result.full_text
+    assert any("proofread-patch fallback" in n for n in records[0].notes)

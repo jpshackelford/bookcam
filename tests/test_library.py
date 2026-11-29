@@ -125,3 +125,38 @@ def test_spoken_flag_label_uses_role_or_printed_page_numbers(tmp_path):
 
     unnumbered = CaptureRecord(13, tmp_path / "c13.jpg", 100.0, False, role="body")
     assert Scanner._spoken_flag_label(unnumbered) == "Check capture 13"
+
+
+def test_flag_alert_formats_roman_labels_and_does_not_speak_capture_numbers(tmp_path):
+    from pageturn.detector import DetectorConfig
+    from pageturn.ocr.base import OcrResult, PageText
+    from pageturn.pipeline import CaptureRecord, Pipeline
+    from pageturn.scanner import Scanner
+    from stubs import StubOcr
+
+    rec = CaptureRecord(
+        index=7,
+        image_path=tmp_path / "c7.jpg",
+        sharpness=1000.0,
+        low_confidence_capture=True,
+        role="body",
+        result=OcrResult(pages=[PageText("left", "viii", "a"), PageText("right", "ix", "b")]),
+        issues=["page never fully settled before capture"],
+    )
+    assert Scanner._spoken_flag_label(rec) == "Check pages viii to ix"
+
+    spoken = []
+    played = []
+    class _CueSpy:
+        def play(self, name):
+            played.append(name)
+        def say(self, text, delay_s=0.0):
+            spoken.append(text)
+
+    pipe = Pipeline(tmp_path / "s", StubOcr("stub", {}), workers=1, pdf_layout=None)
+    scanner = Scanner(None, pipe, _CueSpy(), None, DetectorConfig())
+    scanner.on_result(rec)
+    pipe.close()
+    assert played == ["flag"]
+    assert spoken == []
+    assert "pages viii to ix" in scanner.status.flag_text

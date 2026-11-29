@@ -50,7 +50,19 @@ class CaptureRecord:
     def labels(self) -> list[int]:
         if self.result is None:
             return []
-        return [int(p.label) for p in self.result.pages if p.label is not None]
+        out: list[int] = []
+        for p in self.result.pages:
+            if p.label is not None:
+                s = str(p.label).strip()
+                if s.isdigit():
+                    out.append(int(s))
+        return out
+
+    @property
+    def all_labels(self) -> list[str]:
+        if self.result is None:
+            return []
+        return [str(p.label).strip() for p in self.result.pages if p.label is not None and str(p.label).strip()]
 
 
 def _words(result: OcrResult) -> list[str]:
@@ -281,7 +293,9 @@ class Pipeline:
         assert self.verifier is not None and record.result is not None
         primary_res = record.result
         primary_lines = primary_res.lines
-        refined = self.verifier.read(record.image_path)
+        refined, used_patch = _read_or_proofread(self.verifier, record.image_path, primary_res)
+        if used_patch:
+            record.notes.append(f"proofread-patch fallback by {self.verifier.name} (recitation filter)")
         record.verifier_result = refined
         score = agreement(primary_res, refined)
         # Covers/spines often have stylized fonts that Vision mangles while Flash-Lite reads cleanly;
@@ -302,7 +316,9 @@ class Pipeline:
             return
 
         if self.escalator is not None:
-            esc = self.escalator.read(record.image_path)
+            esc, esc_patch = _read_or_proofread(self.escalator, record.image_path, primary_res)
+            if esc_patch:
+                record.notes.append(f"proofread-patch fallback by {self.escalator.name} (recitation filter)")
             if esc.legible:
                 record.result = OcrResult(
                     pages=esc.pages,
@@ -442,9 +458,26 @@ class Pipeline:
                     scan_dir=self.out_dir,
                 )
             for r in records:
-                lbls = [str(x) for x in r.labels]
+                lbls = r.all_labels
                 self.library.record_capture(self.book_id, r.index, r.role, lbls, r.image_path.name)
         return records
+
+
+def _read_or_proofread(
+    backend: OcrBackend,
+    image_path: Path,
+    primary_res: OcrResult,
+) -> tuple[OcrResult, bool]:
+    """Call backend.read(), falling back to backend.proofread() if a recitation filter blocks full transcription."""
+    from .ocr.llm import RecitationBlockedError
+
+    try:
+        return backend.read(image_path), False
+    except RecitationBlockedError:
+        proofread = getattr(backend, "proofread", None)
+        if proofread is None:
+            raise
+        return proofread(image_path, primary_res), True
 
 
 def refine_scan(
@@ -503,7 +536,9 @@ def refine_scan(
         prior_issues = [i for i in rec.issues if not i.startswith("OCR error:")]
         rec.issues = prior_issues
         try:
-            refined = verifier.read(rec.image_path)
+            refined, used_patch = _read_or_proofread(verifier, rec.image_path, primary_res)
+            if used_patch:
+                rec.notes.append(f"proofread-patch fallback by {verifier.name} (recitation filter)")
             score = agreement(primary_res, refined)
             needs_esc = (
                 not refined.legible
@@ -516,7 +551,9 @@ def refine_scan(
                 with lock:
                     stats["refined"] += 1
             elif escalator is not None:
-                esc = escalator.read(rec.image_path)
+                esc, esc_patch = _read_or_proofread(escalator, rec.image_path, primary_res)
+                if esc_patch:
+                    rec.notes.append(f"proofread-patch fallback by {escalator.name} (recitation filter)")
                 with lock:
                     stats["escalated"] += 1
                 if esc.legible:
@@ -614,5 +651,29 @@ def refine_scan(
 
     if pdf_layout and any(r.image_path.exists() for r in records):
         build_pdf(records, scan_dir / "book.pdf", metadata=metadata, layout=pdf_layout)
+
+    # Sync improved metadata back into library.sqlite if this scan belongs to a tracked book.
+    lib_path = scan_dir.parent / "library.sqlite"
+    if metadata is not None and lib_path.exists():
+        from .library import BookLibrary
+
+        lib = BookLibrary(lib_path)
+        try:
+            target_id = None
+            for b in lib.list_books():
+                if Path(b.scan_dir).resolve() == scan_dir.resolve():
+                    target_id = b.id
+                    break
+            if target_id is None:
+                fm_text = "\n".join(
+                    r.result.full_text for r in records if r.role in FRONTMATTER_ROLES and r.result is not None
+                )
+                found = lib.identify_book(fm_text) if fm_text.strip() else None
+                if found is not None:
+                    target_id = found[0].id
+            if target_id is not None:
+                lib.update_book(target_id, metadata=metadata)
+        finally:
+            lib.close()
 
     return records, stats

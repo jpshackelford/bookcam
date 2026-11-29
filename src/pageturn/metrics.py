@@ -33,16 +33,16 @@ def _resize_to_width(gray: np.ndarray, width: int) -> np.ndarray:
 
 
 def focus_measure(gray: np.ndarray) -> float:
-    """Mean squared gradient over the strongest 5% of pixels.
+    """Mean squared gradient over the strongest 0.5% of pixels.
 
-    Looking only at the strongest edges keeps the value comparable between a
-    dense text page and a page that is mostly margin or picture.
+    Using the top 0.5% keeps sparse pages (preface, title, chapter openers) comparable
+    to dense body spreads while preserving >2x separation between focused and blurry frames.
     """
     smooth = cv2.GaussianBlur(gray, (3, 3), 0)
     gx = cv2.Sobel(smooth, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(smooth, cv2.CV_32F, 0, 1, ksize=3)
     sample = (gx * gx + gy * gy)[::2, ::2].ravel()  # subsampling keeps this fast at 8MP
-    k = max(1, sample.size // 20)
+    k = max(1, sample.size // 200)
     return float(np.partition(sample, sample.size - k)[-k:].mean())
 
 

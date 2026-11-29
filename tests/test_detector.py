@@ -167,3 +167,19 @@ def test_rotate_box_cw_and_ui_hand_overlay():
     assert color == RED
     canvas = render(np.full((480, 640, 3), 240, np.uint8), status, 10.0)
     assert canvas.shape[2] == 3
+
+
+def test_reference_recalibrates_after_two_consecutive_plateau_timeouts():
+    detector = PageDetector()
+    # First capture (e.g. glossy cover) sets an anomalously high reference of 175000.
+    high = [(0.0, 175000.0, None)] * 15
+    # Two subsequent steady pages at normal paper sharpness (85000 < 0.70 * 175000) time out...
+    turn = [(0.35, 10000.0, 0.40)] * 5
+    steady_low = [(0.0, 85000.0, 0.30)] * 105
+    # ...and the third page at 85000 must now settle fast (~0.20s), not time out again!
+    caps = [c for c in _feed(detector, high + turn + steady_low + turn + steady_low + turn + steady_low[:15]) if c]
+    assert len(caps) == 4
+    assert caps[0].reason == "settled"
+    assert caps[1].reason == "timeout"
+    assert caps[2].reason == "timeout"
+    assert caps[3].reason == "settled"

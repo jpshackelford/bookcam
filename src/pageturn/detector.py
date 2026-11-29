@@ -79,6 +79,7 @@ class PageDetector:
         self._motion_time = 0.0
         self._motion_sum = 0.0
         self._peak = 0.0
+        self._consecutive_plateau_timeouts = 0
         self._reset_settle()
 
     def _reset_settle(self) -> None:
@@ -173,22 +174,28 @@ class PageDetector:
             return True  # blank-to-blank turns have low novelty after settling
         return (obs.novelty or 0.0) >= self.cfg.novelty_threshold
 
-    def _is_ready(self, obs: Observation) -> bool:
+    def _plateau_window(self, obs: Observation) -> list[float] | None:
         cfg = self.cfg
         # At low frame rates the window must still span enough frames to judge flatness.
         window_s = max(cfg.plateau_s, 1.2 * cfg.plateau_min_samples * self._frame_interval)
         window = [s for t, s in self._recent if obs.t - t <= window_s]
         if len(window) < cfg.plateau_min_samples:
-            return False
+            return None
         top = max(window)
         if top <= 0 or (top - min(window)) / top > cfg.plateau_tolerance:
-            return False
+            return None
         best_recent = max(s for _, s in self._recent)
         if obs.sharpness < (1 - cfg.peak_tolerance) * best_recent:
+            return None
+        return window
+
+    def _is_ready(self, obs: Observation) -> bool:
+        window = self._plateau_window(obs)
+        if window is None:
             return False
-        if self.reference is not None and obs.ink >= cfg.blank_ink_level:
+        if self.reference is not None and obs.ink >= self.cfg.blank_ink_level:
             median = sorted(window)[len(window) // 2]
-            if median / self.reference < cfg.min_relative_sharpness:
+            if median / self.reference < self.cfg.min_relative_sharpness:
                 return False
         return True
 
@@ -196,11 +203,23 @@ class PageDetector:
         best = self._best
         assert best is not None
         has_text = best.ink >= self.cfg.blank_ink_level
-        if not low_confidence and has_text and best.update_reference:
-            alpha = self.cfg.reference_alpha
-            self.reference = best.sharpness if self.reference is None else (
-                (1 - alpha) * self.reference + alpha * best.sharpness
-            )
+        if not low_confidence:
+            self._consecutive_plateau_timeouts = 0
+            if has_text and best.update_reference:
+                alpha = self.cfg.reference_alpha
+                self.reference = best.sharpness if self.reference is None else (
+                    (1 - alpha) * self.reference + alpha * best.sharpness
+                )
+        elif has_text and best.update_reference and self._plateau_window(obs) is not None:
+            # If two consecutive pages sit completely steady below an anomalously high reference
+            # (e.g. a glossy cover set reference too high before opening to normal paper spreads),
+            # recalibrate instead of timing out for the rest of the book.
+            self._consecutive_plateau_timeouts += 1
+            if self._consecutive_plateau_timeouts >= 2:
+                self.reference = best.sharpness
+                self._consecutive_plateau_timeouts = 0
+        else:
+            self._consecutive_plateau_timeouts = 0
         self.captures += 1
         self.phase = Phase.WAIT_TURN
         self._motion_time = 0.0

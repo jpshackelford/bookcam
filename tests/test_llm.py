@@ -159,3 +159,51 @@ def test_resolve_llm_config_ignores_unrelated_llm_model_env(monkeypatch):
     assert m == "gemini-flash-lite-latest"
     assert url == GEMINI_OPENAI_BASE_URL
     assert key == "gem-key"
+
+
+def test_recitation_filter_raises_and_proofread_patches_local_text(tmp_path):
+    import cv2
+    import numpy as np
+    import pytest
+    from pageturn.ocr.base import OcrResult, PageText
+    from pageturn.ocr.llm import LlmOcr, RecitationBlockedError
+
+    img = tmp_path / "page.jpg"
+    cv2.imwrite(str(img), np.full((200, 300, 3), 240, np.uint8))
+
+    class _Msg:
+        def __init__(self, content):
+            self.content = content
+
+    class _Choice:
+        def __init__(self, content, finish_reason):
+            self.message = _Msg(content)
+            self.finish_reason = finish_reason
+
+    class _Resp:
+        def __init__(self, content, finish_reason):
+            self.choices = [_Choice(content, finish_reason)]
+
+    calls = []
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return _Resp(None, "content_filter: RECITATION")
+            return _Resp(
+                '{"replacements": [{"find": "Corpus Christ", "replace": "Corpus Christi"}, {"find": "1948", "replace": "1347"}], "legible": true, "issues": []}',
+                "stop",
+            )
+
+    ocr = LlmOcr("gemini-flash-lite-latest", "https://example.invalid/v1", "test-key")
+    ocr.client = type("C", (), {"chat": type("Ch", (), {"completions": _FakeCompletions()})()})()
+
+    with pytest.raises(RecitationBlockedError):
+        ocr.read(img)
+    assert len(calls) == 1  # must not waste a duplicate retry on RECITATION
+
+    local = OcrResult(pages=[PageText("single", "viii", "John Hatcher, Corpus Christ College, 1948.")])
+    patched = ocr.proofread(img, local)
+    assert patched.legible
+    assert patched.pages[0].label == "viii"
+    assert patched.pages[0].text == "John Hatcher, Corpus Christi College, 1347."
