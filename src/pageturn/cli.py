@@ -9,6 +9,7 @@ from pathlib import Path
 from .cues import Cues
 from .detector import DetectorConfig
 from .ocr import OcrBackend
+from .pdf import build_pdf_from_scan
 from .pipeline import Pipeline, agreement
 from .scanner import Scanner
 from .sources import list_cameras, open_source
@@ -27,6 +28,10 @@ def _parse_size(text: str) -> tuple[int, int]:
     return int(w), int(h)
 
 
+def _llm_key(args: argparse.Namespace) -> str:
+    return os.environ.get("PAGETURN_LLM_API_KEY", "not-needed-for-local-servers" if args.llm_base_url else "")
+
+
 def _make_backend(kind: str, args: argparse.Namespace) -> OcrBackend:
     if kind == "vision":
         from .ocr.vision import AppleVisionOcr
@@ -35,7 +40,7 @@ def _make_backend(kind: str, args: argparse.Namespace) -> OcrBackend:
     if kind == "llm":
         from .ocr.llm import LlmOcr
 
-        key = os.environ.get("PAGETURN_LLM_API_KEY", "not-needed-for-local-servers" if args.llm_base_url else "")
+        key = _llm_key(args)
         if not key:
             sys.exit("Set PAGETURN_LLM_API_KEY (or use --llm-base-url for a local server).")
         if not args.llm_model:
@@ -55,6 +60,12 @@ def cmd_scan(args: argparse.Namespace) -> None:
     if hasattr(primary, "warm_up"):
         threading.Thread(target=primary.warm_up, name="ocr-warmup", daemon=True).start()
     verifier = _make_backend("llm", args) if args.second_opinion else None
+    metadata_llm = None
+    if args.identify and args.llm_model:
+        key = _llm_key(args)
+        if key:
+            metadata_llm = (args.llm_model, args.llm_base_url, key)
+
     width, height = args.resolution
     source = open_source(args.source, width, height, args.fps, realtime=not args.fast)
     print(f"Source: {source.width}x{source.height} @ {source.fps:.0f} fps; engine: {primary.name}; output: {out_dir}")
@@ -62,13 +73,18 @@ def cmd_scan(args: argparse.Namespace) -> None:
     rotate = None if args.rotate == "auto" else int(args.rotate)
     if hasattr(primary, "cache_orientation"):
         primary.cache_orientation = False
-    pipeline = Pipeline(out_dir, primary, verifier, args.second_opinion or "compare", args.workers)
+    pdf_layout = None if args.no_pdf else args.pdf_layout
+    pipeline = Pipeline(
+        out_dir, primary, verifier, args.second_opinion or "compare", args.workers,
+        pdf_layout=pdf_layout, metadata_llm=metadata_llm,
+    )
     scanner = Scanner(
         source, pipeline, Cues(not args.no_sound, not args.no_speech),
         None if args.no_window else Window(), DetectorConfig(),
         roi=args.roi, crop=args.crop, debug=args.debug,
         trace_path=Path(args.trace) if args.trace else None, idle_exit_s=args.idle_exit,
         rotate=rotate, orientation_detector=getattr(primary, "detect_orientation", None),
+        identify=args.identify,
     )
     pipeline.on_result = scanner.on_result
     try:
@@ -83,6 +99,11 @@ def cmd_scan(args: argparse.Namespace) -> None:
     scanner.cues.play("done")
     flagged = [r for r in records if r.needs_attention]
     print(f"\n{len(records)} captures, {len(flagged)} need a look. Text: {out_dir / 'book.txt'}")
+    if pipeline.metadata is not None:
+        meta = pipeline.metadata
+        print(f"Metadata: {out_dir / 'metadata.json'}  (title={meta.title!r}, authors={meta.authors}, year={meta.year}, isbn={meta.isbn})")
+    if pipeline.pdf_path is not None:
+        print(f"Searchable PDF: {pipeline.pdf_path}")
     for r in flagged:
         print(f"  capture {r.index} ({r.image_path.name}): {'; '.join(r.issues)}")
     scanner.cues.close()
@@ -91,6 +112,13 @@ def cmd_scan(args: argparse.Namespace) -> None:
 def cmd_cameras(_: argparse.Namespace) -> None:
     for line in list_cameras() or ["No cameras found."]:
         print(line)
+
+
+def cmd_pdf(args: argparse.Namespace) -> None:
+    scan_dir = Path(args.scan_dir)
+    out_path = Path(args.out) if args.out else None
+    pdf_path = build_pdf_from_scan(scan_dir, out_path=out_path, layout=args.layout)
+    print(f"Wrote searchable PDF: {pdf_path}")
 
 
 def cmd_bench(args: argparse.Namespace) -> None:
@@ -125,11 +153,16 @@ def main() -> None:
     scan.add_argument("--engine", choices=["vision", "llm"], default="vision")
     scan.add_argument("--second-opinion", choices=["compare", "escalate"],
                       help="also use the llm backend: compare on every page, or re-read only flagged pages")
-    scan.add_argument("--workers", type=int, default=2, help="pages read in parallel")
+    scan.add_argument("--workers", type=int, default=2, help="background OCR worker threads")
     scan.add_argument("--roi", type=_parse_roi, help="x,y,w,h fractions: the area used to judge stillness and focus")
     scan.add_argument("--crop", action="store_true", help="also crop saved images to --roi")
     scan.add_argument("--rotate", choices=["auto", "0", "90", "180", "270"], default="auto",
                       help="rotate preview and captures clockwise (default: auto-detect from text)")
+    scan.add_argument("--identify", action="store_true",
+                      help="capture front/back cover, spine, title, copyright, and TOC before body pages")
+    scan.add_argument("--pdf-layout", choices=["page", "spread"], default="page",
+                      help="searchable PDF layout: split spreads into portrait pages (default) or keep full spreads")
+    scan.add_argument("--no-pdf", action="store_true", help="skip generating book.pdf on shutdown")
     scan.add_argument("--no-window", action="store_true")
     scan.add_argument("--no-sound", action="store_true")
     scan.add_argument("--no-speech", action="store_true")
@@ -142,6 +175,12 @@ def main() -> None:
 
     cams = sub.add_parser("cameras", help="list cameras")
     cams.set_defaults(func=cmd_cameras)
+
+    pdf = sub.add_parser("pdf", help="build a searchable PDF from an existing scan folder")
+    pdf.add_argument("scan_dir", help="path to a scan output directory (containing pages/)")
+    pdf.add_argument("--layout", choices=["page", "spread"], default="page")
+    pdf.add_argument("--out", help="output PDF path (default <scan_dir>/book.pdf)")
+    pdf.set_defaults(func=cmd_pdf)
 
     bench = sub.add_parser("bench", help="time OCR engines on a folder of page images")
     bench.add_argument("folder")

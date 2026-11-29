@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import wave
 from pathlib import Path
 
@@ -44,7 +45,9 @@ class Cues:
     def __init__(self, enabled: bool = True, speak: bool = True):
         self.enabled = enabled
         self._speak_enabled = speak
+        self._lock = threading.Lock()
         self._procs: list[subprocess.Popen] = []
+        self._timers: list[threading.Timer] = []
         self._dir = Path(tempfile.mkdtemp(prefix="pageturn-sounds-"))
         self._paths = {}
         for name, notes in SOUNDS.items():
@@ -78,30 +81,51 @@ class Cues:
     def play(self, name: str) -> None:
         if not self.enabled:
             return
-        self._reap()
-        if self._player == ["winsound"]:
-            import winsound
+        with self._lock:
+            self._reap()
+            if self._player == ["winsound"]:
+                import winsound
 
-            winsound.PlaySound(str(self._paths[name]), winsound.SND_FILENAME | winsound.SND_ASYNC)
-        elif self._player:
-            self._procs.append(subprocess.Popen([*self._player, str(self._paths[name])],
-                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        else:
-            print("\a", end="", flush=True)
+                winsound.PlaySound(str(self._paths[name]), winsound.SND_FILENAME | winsound.SND_ASYNC)
+            elif self._player:
+                self._procs.append(subprocess.Popen([*self._player, str(self._paths[name])],
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            else:
+                print("\a", end="", flush=True)
 
-    def say(self, text: str) -> None:
+    def _spawn_say(self, text: str) -> None:
+        with self._lock:
+            self._reap()
+            if self._speaker == ["powershell"]:
+                script = ("Add-Type -AssemblyName System.Speech; "
+                          f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')")
+                cmd = ["powershell", "-NoProfile", "-Command", script]
+            else:
+                assert self._speaker is not None
+                cmd = [*self._speaker, text]
+            self._procs.append(subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    def say(self, text: str, delay_s: float = 0.0) -> None:
         if not (self.enabled and self._speak_enabled and self._speaker):
             return
-        self._reap()
-        if self._speaker == ["powershell"]:
-            script = ("Add-Type -AssemblyName System.Speech; "
-                      f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{text}')")
-            cmd = ["powershell", "-NoProfile", "-Command", script]
+        if delay_s > 0:
+            timer = threading.Timer(delay_s, self._spawn_say, args=(text,))
+            timer.daemon = True
+            with self._lock:
+                self._timers.append(timer)
+            timer.start()
         else:
-            cmd = [*self._speaker, text]
-        self._procs.append(subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            self._spawn_say(text)
 
     def close(self) -> None:
-        for p in self._procs:
+        with self._lock:
+            timers = list(self._timers)
+            self._timers.clear()
+        for t in timers:
+            t.cancel()
+        with self._lock:
+            procs = list(self._procs)
+            self._procs.clear()
+        for p in procs:
             p.wait(timeout=10)
         shutil.rmtree(self._dir, ignore_errors=True)

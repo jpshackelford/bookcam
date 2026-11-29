@@ -52,6 +52,8 @@ class Observation:
     novelty: float | None  # vs last captured frame; None before the first capture
     payload: Any = None  # opaque (the frame); the detector hands back the sharpest one
     paper: float = 1.0  # see metrics.paper_fraction (default 1.0 for pure numeric tests)
+    allow_non_paper: bool = False  # True for dark/colored book covers and spines
+    update_reference: bool = True  # False during cover/spine capture so sharpness ref stays page-calibrated
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,7 @@ class PageDetector:
         self._motion_sum += obs.change
         self._peak = max(self._peak, obs.change)
 
-        has_page = obs.paper >= cfg.min_paper_fraction
+        has_page = obs.allow_non_paper or obs.paper >= cfg.min_paper_fraction
         if self.phase is Phase.MOVING:
             if not moving and has_page:
                 self.phase = Phase.SETTLING
@@ -188,7 +190,7 @@ class PageDetector:
         best = self._best
         assert best is not None
         has_text = best.ink >= self.cfg.blank_ink_level
-        if not low_confidence and has_text:
+        if not low_confidence and has_text and best.update_reference:
             alpha = self.cfg.reference_alpha
             self.reference = best.sharpness if self.reference is None else (
                 (1 - alpha) * self.reference + alpha * best.sharpness

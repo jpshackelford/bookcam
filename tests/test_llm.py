@@ -106,3 +106,18 @@ def test_repeated_malformed_replies_raise(server, page_image):
 def test_missing_legible_field_defaults_to_legible():
     result = parse_response(json.dumps({"pages": [{"position": "single", "page_number": "null", "text": "x"}]}))
     assert result.legible and result.pages[0].label is None
+
+
+def test_parse_response_allows_unescaped_newlines_and_preamble():
+    from pageturn.ocr.llm import parse_response
+
+    raw = (
+        "Here is the transcription:\n```json\n"
+        "{\"pages\": [{\"position\": \"single\", \"page_number\": \"5\", "
+        "\"text\": \"Line one\nLine two\"}], \"legible\": true, \"issues\": []}"
+        "\n```"
+    )
+    res = parse_response(raw)
+    assert len(res.pages) == 1
+    assert res.pages[0].label == "5"
+    assert "Line one\nLine two" == res.pages[0].text

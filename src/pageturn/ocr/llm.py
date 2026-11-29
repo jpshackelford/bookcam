@@ -51,7 +51,11 @@ def _encode(image_path: Path, max_side: int) -> str:
 
 def parse_response(content: str) -> OcrResult:
     body = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
-    data = json.loads(body)
+    if not body.startswith("{"):
+        start, end = body.find("{"), body.rfind("}")
+        if start != -1 and end > start:
+            body = body[start : end + 1]
+    data = json.loads(body, strict=False)
     pages = [
         PageText(
             position=str(p.get("position", "single")),

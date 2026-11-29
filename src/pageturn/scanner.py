@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from .cues import Cues
-from .detector import DetectorConfig, Observation, PageDetector
+from .detector import DetectorConfig, Observation, PageDetector, Phase
+from .metadata import IDENTIFY_STAGES, IdentifyStage
 from .metrics import FrameAnalyzer, Roi, change_fraction, crop_roi, rotate_cw
 from .pipeline import CaptureRecord, Pipeline
 from .ui import Status, Window, render
@@ -30,6 +31,7 @@ class Scanner:
         idle_exit_s: float = 0.0,
         rotate: int | None = None,
         orientation_detector: Callable[[np.ndarray], int | None] | None = None,
+        identify: bool = False,
     ):
         self.source = source
         self.pipeline = pipeline
@@ -49,11 +51,44 @@ class Scanner:
         self._probing = False
         self._last_probe_t = -1e9
         self._capture_cw: dict[int, int] = {}
+
+        self.identify = identify
+        self._stage_idx = 0 if identify else len(IDENTIFY_STAGES)
+        if identify and IDENTIFY_STAGES[0].allow_non_paper:
+            # Wait for the operator to place the cover (or press 'c') rather than capturing an empty desk.
+            self.detector.phase = Phase.WAIT_TURN
+
         self.status = Status()
         self._trace_file = open(trace_path, "w", newline="") if trace_path else None
         self._trace = csv.writer(self._trace_file) if self._trace_file else None
         if self._trace:
             self._trace.writerow(["t", "change", "sharpness", "ink", "novelty", "paper", "phase"])
+
+    @property
+    def current_stage(self) -> IdentifyStage | None:
+        if self._stage_idx < len(IDENTIFY_STAGES):
+            return IDENTIFY_STAGES[self._stage_idx]
+        return None
+
+    @property
+    def current_role(self) -> str:
+        stage = self.current_stage
+        return stage.role if stage is not None else "body"
+
+    def advance_stage(self, reason: str = "skipped") -> None:
+        stage = self.current_stage
+        if stage is None:
+            return
+        self._stage_idx += 1
+        nxt = self.current_stage
+        if nxt is not None:
+            print(f"Book ID: {stage.role} {reason} -> next: {nxt.title} ({nxt.subtitle})")
+            if self.detector.captures == 0 and not nxt.allow_non_paper:
+                self.detector.phase = Phase.MOVING
+        else:
+            print(f"Book ID: {stage.role} {reason} -> starting body pages.")
+            if self.detector.captures == 0:
+                self.detector.phase = Phase.MOVING
 
     @property
     def cw_steps(self) -> int:
@@ -112,15 +147,37 @@ class Scanner:
             self.status.flag_text = f"CHECK capture {record.index}: {record.issues[-1]}"
             self.status.flag_t = time.monotonic()
             self.cues.play("flag")
-            self.cues.say(f"Check page {record.index}")
-        print(f"[{record.index:04d}] read in {record.ocr_seconds:.1f}s"
+            # Brief delay lets the flag buzz finish so the spoken alert is clearly audible.
+            self.cues.say(f"Check page {record.index}", delay_s=0.45)
+        role_note = "" if record.role == "body" else f" [{record.role}]"
+        print(f"[{record.index:04d}]{role_note} read in {record.ocr_seconds:.1f}s"
               + (f"  FLAGGED: {'; '.join(record.issues)}" if record.issues else ""))
+
+    def _submit_capture(self, image: np.ndarray, sharpness: float, low_confidence: bool, note: str) -> None:
+        index = self.detector.captures
+        role = self.current_role
+        self.cues.play("turn")
+        used_cw = self.cw_steps
+        with self._orient_lock:
+            self._capture_cw[index] = used_cw
+        out_image = crop_roi(image, self.roi) if self.crop else image
+        out_image = rotate_cw(out_image, used_cw)
+        self.pipeline.submit(index, out_image, sharpness, low_confidence, role=role)
+        self.status.last_capture_t = time.monotonic()
+        role_label = "" if role == "body" else f" [{role}]"
+        print(f"[{index:04d}]{role_label} {note}")
+        stage = self.current_stage
+        if stage is not None and not stage.multi:
+            self.advance_stage(reason="captured")
 
     def run(self) -> None:
         previous_small: np.ndarray | None = None
         captured_small: np.ndarray | None = None
         last_activity = time.monotonic()
         self.cues.play("start")
+        if self.current_stage is not None:
+            s = self.current_stage
+            print(f"Book ID mode: {s.title} — {s.subtitle} (press 'c' to capture now, Space/Enter to skip)")
         for frame in self.source.frames():
             analysis = self.analyzer.analyze(frame.image)
             self._maybe_probe_orientation(frame.image, analysis.paper, analysis.ink)
@@ -128,33 +185,39 @@ class Scanner:
             previous_small = analysis.small
             novelty = None if captured_small is None else change_fraction(captured_small, analysis.small)
 
+            stage = self.current_stage
+            allow_non_paper = bool(stage and stage.allow_non_paper)
             capture = self.detector.update(
                 Observation(
                     frame.t, change, analysis.sharpness, analysis.ink, novelty,
-                    payload=(frame.image, analysis.small), paper=analysis.paper,
+                    payload=(frame.image, analysis.small),
+                    paper=analysis.paper,
+                    allow_non_paper=allow_non_paper,
+                    update_reference=not allow_non_paper,
                 )
             )
             if capture:
                 image, small = capture.payload
                 captured_small = small
-                index = self.detector.captures
-                self.cues.play("turn")
-                used_cw = self.cw_steps
-                with self._orient_lock:
-                    self._capture_cw[index] = used_cw
-                out_image = crop_roi(image, self.roi) if self.crop else image
-                out_image = rotate_cw(out_image, used_cw)
-                self.pipeline.submit(index, out_image, capture.sharpness, capture.low_confidence)
-                self.status.last_capture_t = time.monotonic()
                 last_activity = time.monotonic()
-                print(f"[{index:04d}] captured {capture.settle_s:.2f}s after the page stopped ({capture.reason})")
+                self._submit_capture(
+                    image, capture.sharpness, capture.low_confidence,
+                    f"captured {capture.settle_s:.2f}s after the page stopped ({capture.reason})",
+                )
 
             if self._trace:
                 self._trace.writerow([f"{frame.t:.3f}", f"{change:.5f}", f"{analysis.sharpness:.1f}", f"{analysis.ink:.1f}",
                                       "" if novelty is None else f"{novelty:.5f}", f"{analysis.paper:.3f}", self.detector.phase.value])
+
+            stage = self.current_stage
             self.status.phase = self.detector.phase
             self.status.captures = self.detector.captures
+            self.status.ocr_queued = self.pipeline.queued
+            self.status.ocr_done = self.pipeline.processed
             self.status.pending = self.pipeline.pending
+            self.status.flagged = self.pipeline.flagged_count
+            self.status.stage_title = stage.title if stage else ""
+            self.status.stage_subtitle = stage.subtitle if stage else ""
             if self.debug:
                 self.status.debug = {"change": change, "sharp": analysis.sharpness,
                                      "ref": self.detector.reference or 0.0, "ink": analysis.ink,
@@ -163,8 +226,17 @@ class Scanner:
                 preview = rotate_cw(frame.image, self.cw_steps)
                 if not self.window.show(render(preview, self.status, time.monotonic())):
                     break
-                if getattr(self.window, "last_key", -1) == ord("r"):
+                key = getattr(self.window, "last_key", -1)
+                if key == ord("r"):
                     self.rotate_90()
+                elif key in (32, 13, 10) and self.current_stage is not None:
+                    self.advance_stage(reason="done" if self.current_stage.multi else "skipped")
+                elif key == ord("c") and self.current_stage is not None:
+                    self.detector.captures += 1
+                    self.detector.phase = Phase.WAIT_TURN
+                    captured_small = analysis.small
+                    last_activity = time.monotonic()
+                    self._submit_capture(frame.image, analysis.sharpness, False, "captured manually (key 'c')")
             if self.idle_exit_s and time.monotonic() - last_activity > self.idle_exit_s:
                 print(f"No new page for {self.idle_exit_s:.0f}s; finishing.")
                 break
