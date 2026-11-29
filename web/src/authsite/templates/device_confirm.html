@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Authorize device{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Authorize "{{ grant.client_name }}"?</h1>
+  <p class="usercode">{{ grant.user_code }}</p>
+  <p>This gives the client app a personal access token with <strong>read and write</strong> access to
+     your account for 90 days. Only continue if you started this request and the code above matches
+     your terminal.</p>
+  <form class="inline" method="post" action="/device/decide">
+    <input type="hidden" name="user_code" value="{{ grant.user_code }}">
+    <button class="btn primary" name="decision" value="approve" type="submit">Authorize</button>
+    <button class="btn" name="decision" value="deny" type="submit">Cancel</button>
+  </form>
+</div>
+{% endblock %}

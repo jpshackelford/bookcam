@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ "New provider" if creating else "Edit provider" }}{% endblock %}
+{% block content %}
+{% include "admin/nav.html" %}
+<div class="card">
+  <h1>{{ "New provider" if creating else "Edit " ~ form.name }}</h1>
+  {% for e in errors %}<p class="error">{{ e }}</p>{% endfor %}
+
+  <form method="post" action="{{ '/admin/providers' if creating else '/admin/providers/' ~ form.id }}">
+    <p><label>Id<br>
+      <input type="text" name="id" value="{{ form.id }}" {% if not creating %}readonly{% endif %}
+             pattern="[a-z0-9][a-z0-9-]{1,31}" required></label>
+      <span class="muted hint">Used in URLs. Cannot change later.</span></p>
+    <p><label>Type<br>
+      <select name="kind" {% if not creating %}disabled{% endif %}>
+        <option value="oidc" {% if form.kind == "oidc" %}selected{% endif %}>OIDC (Google, Microsoft, Okta, Keycloak, ...)</option>
+        <option value="github" {% if form.kind == "github" %}selected{% endif %}>GitHub / GitHub Enterprise</option>
+      </select></label>
+      {% if not creating %}<input type="hidden" name="kind" value="{{ form.kind }}">{% endif %}</p>
+    <p><label>Display name<br><input type="text" name="name" value="{{ form.name }}" required maxlength="100"></label></p>
+    <p><label>Client id<br><input type="text" name="client_id" value="{{ form.client_id }}" required size="50"></label></p>
+    <p><label>Client secret<br>
+      <input type="password" name="client_secret" autocomplete="new-password" size="50"
+             placeholder="{{ 'leave blank to keep the current secret' if not creating else '' }}"
+             {% if creating %}required{% endif %}></label>
+      <span class="muted hint">Stored encrypted. Never shown again.</span></p>
+
+    {% if form.kind == "oidc" %}
+    <p><label>Issuer URL<br><input type="text" name="issuer" value="{{ form.issuer }}" size="60" required></label>
+      <span class="muted hint">Must be https. We read <code>/.well-known/openid-configuration</code> from it.</span></p>
+    {% else %}
+    <p class="muted">Leave these empty for github.com. Set them for GitHub Enterprise Server.</p>
+    <p><label>Authorize URL<br><input type="text" name="authorization_url" value="{{ form.authorization_url }}" size="60"></label></p>
+    <p><label>Token URL<br><input type="text" name="token_url" value="{{ form.token_url }}" size="60"></label></p>
+    <p><label>API base URL<br><input type="text" name="api_base_url" value="{{ form.api_base_url }}" size="60"></label></p>
+    {% endif %}
+
+    <p><label>Scopes (optional)<br><input type="text" name="scopes" value="{{ form.scopes }}" size="50"
+         placeholder="{{ 'openid email profile' if form.kind == 'oidc' else 'read:user user:email' }}"></label></p>
+    <p><label>Allowed email domains (optional)<br>
+      <input type="text" name="allowed_email_domains" value="{{ form.allowed_email_domains }}" size="50" placeholder="example.com corp.example.com"></label>
+      <span class="muted hint">If set, only users with a <em>verified</em> email in these domains can sign in.</span></p>
+
+    <p class="muted">Register this redirect URI with the provider:<br><code>{{ callback_url }}</code></p>
+    <button class="btn primary" type="submit">{{ "Create (disabled)" if creating else "Save" }}</button>
+    <a class="btn" href="/admin/providers">Cancel</a>
+  </form>
+</div>
+
+{% if row %}
+<div class="card">
+  <h2>Delete</h2>
+  <p class="muted">Providers that people have signed in with cannot be deleted. Disable them instead.</p>
+  <form method="post" action="/admin/providers/{{ row.id }}/delete">
+    <button class="btn danger" type="submit">Delete provider</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}authsite{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">authsite</a>
+  <nav>
+    {% if user %}
+      {% if user.is_admin %}<a href="/admin/providers">Admin</a>{% endif %}
+      <a href="/account">{{ user.name or user.email or "Account" }}</a>
+      <form class="inline" method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>
+    {% else %}
+      <a class="btn primary" href="/login">Sign in</a>
+    {% endif %}
+  </nav>
+</header>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>
