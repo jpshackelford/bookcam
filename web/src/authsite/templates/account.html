@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Account{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Account</h1>
+  <p>{{ user.name or "Unnamed user" }}{% if user.email %} &middot; {{ user.email }}{% endif %}</p>
+
+  <h2>Sign-in methods</h2>
+  <table>
+    {% for identity, pname in identities %}
+    <tr>
+      <td>{{ pname }}</td>
+      <td class="muted">{{ identity.email or "" }}</td>
+      <td>
+        {% if identities | length > 1 %}
+        <form class="inline" method="post" action="/account/identities/{{ identity.id }}/unlink">
+          <button class="btn danger" type="submit">Unlink</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% for pid, pname in linkable %}
+    <a class="btn" href="/auth/{{ pid }}/link">Link {{ pname }}</a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2>Personal access tokens</h2>
+  {% if new_token %}
+    <p><strong>Copy your new token now.</strong> It will not be shown again.</p>
+    <code class="secret">{{ new_token }}</code>
+    <p class="muted">Use it in the client: <code>authsite login --server {{ request.base_url }} --token</code>, or send it as
+       <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+  {% endif %}
+  {% if problem %}<p class="error">{{ problem }}</p>{% endif %}
+
+  <form method="post" action="/account/tokens">
+    <p><input type="text" name="name" placeholder="Token name, e.g. laptop" required maxlength="100"></p>
+    <p>
+      {% for s in scopes %}
+        <label><input type="checkbox" name="scopes" value="{{ s }}" {% if s == "read" %}checked{% endif %}> {{ s }}</label>
+      {% endfor %}
+    </p>
+    <p>
+      <label>Expires
+        <select name="expires_in_days">
+          <option value="7">in 7 days</option>
+          <option value="30" selected>in 30 days</option>
+          <option value="90">in 90 days</option>
+          <option value="365">in 1 year</option>
+          <option value="never">never</option>
+        </select>
+      </label>
+      <button class="btn primary" type="submit">Create token</button>
+    </p>
+  </form>
+
+  <table>
+    <tr><th>Name</th><th>Scopes</th><th>Expires</th><th>Last used</th><th></th></tr>
+    {% for t in pats %}
+    <tr>
+      <td>{{ t.name }}<br><span class="muted">ahp_{{ t.token_id }}_…</span></td>
+      <td>{{ t.scopes | join(", ") }}</td>
+      <td>{% if t.revoked_at %}revoked{% elif not is_active(t) %}expired{% else %}{{ t.expires_at.strftime("%Y-%m-%d") if t.expires_at else "never" }}{% endif %}</td>
+      <td>{{ t.last_used_at.strftime("%Y-%m-%d %H:%M") if t.last_used_at else "never" }}</td>
+      <td>
+        {% if is_active(t) %}
+        <form class="inline" method="post" action="/account/tokens/{{ t.id }}/revoke">
+          <button class="btn danger" type="submit">Revoke</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">No tokens yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card">
+  <h2>Sessions</h2>
+  <form method="post" action="/account/sign-out-everywhere">
+    <button class="btn danger" type="submit">Sign out of all browsers</button>
+  </form>
+</div>
+{% endblock %}

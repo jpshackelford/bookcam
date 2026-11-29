@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Done{% endblock %}
+{% block content %}
+<div class="card">
+  {% if approved %}
+    <h1>Device authorized</h1>
+    <p>You can return to your terminal. You can revoke the token any time from your
+       <a href="/account">account page</a>.</p>
+  {% else %}
+    <h1>Request cancelled</h1>
+    <p>No access was granted.</p>
+  {% endif %}
+</div>
+{% endblock %}

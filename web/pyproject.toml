@@ -1,0 +1,42 @@
+[project]
+name = "authsite"
+version = "0.1.0"
+description = "Website with multi-provider login (Google, GitHub, generic OIDC) and personal access tokens for a companion client"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "httpx>=0.27",
+  "pyjwt[crypto]>=2.9",
+  "joserfc>=1.0",
+  "cryptography>=43",
+  "sqlalchemy[asyncio]>=2.0",
+  "aiosqlite>=0.20",
+  "pydantic-settings>=2.4",
+  "jinja2>=3.1",
+  "python-multipart>=0.0.9",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/authsite"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["client/src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests", "client/src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]  # FastAPI Depends() in defaults

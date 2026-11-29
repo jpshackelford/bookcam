@@ -1,0 +1,16 @@
+[project]
+name = "authsite-cli"
+version = "0.1.0"
+description = "Command-line client for authsite: log in via your browser, then call the API with a personal access token"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27"]
+
+[project.scripts]
+authsite = "authsite_cli.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/authsite_cli"]

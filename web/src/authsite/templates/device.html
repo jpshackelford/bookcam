@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Connect a device{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Connect the client app</h1>
+  <p>Enter the code shown in your terminal.</p>
+  {% if problem %}<p class="error">{{ problem }}</p>{% endif %}
+  <form method="post" action="/device/lookup">
+    <input type="text" name="user_code" value="{{ user_code }}" placeholder="ABCD-EFGH" autocomplete="off" autofocus required>
+    <button class="btn primary" type="submit">Continue</button>
+  </form>
+</div>
+{% endblock %}
