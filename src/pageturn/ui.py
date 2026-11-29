@@ -1,6 +1,7 @@
 """Visual cues: fullscreen widescreen preview, black right-hand sidebar, and OCR queue progress."""
 
 from dataclasses import dataclass, field
+import sys
 import textwrap
 
 import cv2
@@ -273,6 +274,26 @@ def render(frame: np.ndarray, status: Status, now: float) -> np.ndarray:
     return canvas
 
 
+def _macos_screen_rect() -> tuple[int, int, int, int]:
+    """Return (x, y, width, height) of the usable macOS screen in top-left coordinates."""
+    try:
+        import AppKit
+
+        screen = AppKit.NSScreen.mainScreen()
+        if screen is not None:
+            full = screen.frame()
+            vis = screen.visibleFrame()
+            x = int(round(vis.origin.x))
+            top_y = int(round(full.size.height - (vis.origin.y + vis.size.height)))
+            w = int(round(vis.size.width))
+            h = int(round(vis.size.height))
+            if w > 320 and h > 240:
+                return x, max(0, top_y), w, h
+    except Exception:
+        pass
+    return 0, 25, 1440, 875
+
+
 class Window:
     NAME = "pageturn  (f: fullscreen, r: rotate, h: hand-guard, Space: next/skip, Esc: quit)"
 
@@ -281,13 +302,24 @@ class Window:
         self._fullscreen = fullscreen
         self._applied_initial = False
         self.last_key = -1
-        if fullscreen:
-            self._apply_fullscreen(True)
+        self._apply_fullscreen(fullscreen)
 
     def _apply_fullscreen(self, enabled: bool) -> None:
         try:
-            mode = cv2.WINDOW_FULLSCREEN if enabled else cv2.WINDOW_NORMAL
-            cv2.setWindowProperty(self.NAME, cv2.WND_PROP_FULLSCREEN, mode)
+            if sys.platform == "darwin":
+                # macOS OpenCV's WND_PROP_FULLSCREEN enters a Cocoa Space that renders black in OpenCV 5.x;
+                # sizing a normal window to the full usable screen fills the monitor reliably with live video.
+                sx, sy, sw, sh = _macos_screen_rect()
+                if enabled:
+                    cv2.resizeWindow(self.NAME, sw, sh)
+                    cv2.moveWindow(self.NAME, sx, sy)
+                else:
+                    ww, wh = int(sw * 0.78), int(sh * 0.78)
+                    cv2.resizeWindow(self.NAME, ww, wh)
+                    cv2.moveWindow(self.NAME, sx + (sw - ww) // 2, sy + (sh - wh) // 2)
+            else:
+                mode = cv2.WINDOW_FULLSCREEN if enabled else cv2.WINDOW_NORMAL
+                cv2.setWindowProperty(self.NAME, cv2.WND_PROP_FULLSCREEN, mode)
         except cv2.error:
             pass
 
@@ -300,8 +332,7 @@ class Window:
         cv2.imshow(self.NAME, image)
         if not self._applied_initial:
             self._applied_initial = True
-            if self._fullscreen:
-                self._apply_fullscreen(True)
+            self._apply_fullscreen(self._fullscreen)
         key = cv2.waitKey(1) & 0xFF
         self.last_key = key
         return key not in (27, ord("q"))
