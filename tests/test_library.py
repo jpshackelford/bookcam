@@ -88,11 +88,16 @@ def test_is_end_of_toc_handles_multipage_toc_and_detects_body_start():
 
 
 def test_ui_renders_book_checklist_overlay():
+    from pageturn.ui import BANNER_H, BODY_H, CANVAS_H, CANVAS_W, PREVIEW_W
+
     frame = np.full((600, 800, 3), 220, np.uint8)
     status = Status(
         stage_title="BACK COVER",
         stage_subtitle="place back cover",
         book_banner="NEW BOOK CHECKLIST",
+        pages_on_file="28-29, 150-151",
+        pages_session="viii-ix",
+        hand_guard_on=True,
         checklist=[
             ("Front Cover", "done"),
             ("Back Cover", "current"),
@@ -103,8 +108,37 @@ def test_ui_renders_book_checklist_overlay():
         ],
     )
     canvas = render(frame, status, 10.0)
-    assert canvas.shape[1] == 1100
-    assert canvas.shape[0] > 600
+    assert canvas.shape == (CANVAS_H, CANVAS_W, 3)
+    # Right sidebar sits to the right of PREVIEW_W on a black background, never covering the camera preview.
+    sidebar_bg = canvas[BANNER_H + BODY_H - 5, PREVIEW_W + 5]
+    assert tuple(int(c) for c in sidebar_bg) == (0, 0, 0)
+    # Center of the preview pane shows the unobstructed bright camera frame (220, 220, 220).
+    preview_center = canvas[BANNER_H + BODY_H // 2, PREVIEW_W // 2]
+    assert tuple(int(c) for c in preview_center) == (220, 220, 220)
+
+
+def test_library_tracks_pages_across_multiple_sessions_without_overwriting(tmp_path):
+    from pageturn.library import format_page_ranges
+
+    assert format_page_ranges(["ix", "viii", "29", "28", "150", "151", "155", "28"]) == "viii-ix, 28-29, 150-151, 155"
+
+    lib = BookLibrary(tmp_path / "library.sqlite")
+    book_id = lib.create_book(scan_dir=tmp_path / "scan1", metadata=BookMetadata(title="Multi Session Book"))
+    lib.record_capture(book_id, 1, "front_cover", [], "capture_0001.jpg", scan_dir=tmp_path / "scan1")
+    lib.record_capture(book_id, 2, "body", ["10", "11"], "capture_0002.jpg", scan_dir=tmp_path / "scan1")
+    # Second session reuses capture_index 1 & 2, which must NOT overwrite scan1's records!
+    lib.record_capture(book_id, 1, "body", ["12", "13"], "capture_0001.jpg", scan_dir=tmp_path / "scan2")
+    lib.record_capture(book_id, 2, "body", ["viii", "ix"], "capture_0002.jpg", scan_dir=tmp_path / "scan2")
+
+    pages = lib.scanned_pages(book_id)
+    assert pages["arabic"] == [10, 11, 12, 13]
+    assert pages["roman"] == ["viii", "ix"]
+    assert pages["summary"] == "viii-ix, 10-13"
+    assert pages["body_captures"] == 3
+    assert pages["sessions"] == 2
+    entry = lib.get_book(book_id)
+    assert entry is not None and entry.scanned_pages == "viii-ix, 10-13" and entry.capture_count == 4
+    lib.close()
 
 
 def test_spoken_flag_label_uses_role_or_printed_page_numbers(tmp_path):

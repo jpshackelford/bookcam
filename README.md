@@ -45,10 +45,15 @@ uv run pageturn scan --source 0 --identify
 uv run pageturn library        # list books tracked in scans/library.sqlite
 ```
 
+The live scanner opens **fullscreen** by default (pass `--windowed` to start in a normal window,
+or press `f` anytime to toggle fullscreen) with the camera preview unobstructed on the left and a
+black right-hand sidebar showing the checklist, scanned pages, status, and shortcut keys.
+
 When `--identify` is enabled:
-- A live **Book Checklist** card appears on the preview window covering **Front Cover**,
+- The right-hand sidebar displays the **Book Checklist** covering **Front Cover**,
   **Back Cover**, **Spine**, **Title Page**, **Copyright Page**, and **Table of Contents**
-  (multi-page). Boxes tick off as each item is captured (press `c` for immediate capture or
+  (multi-page), plus **Scanned Pages** already on file in `library.sqlite` and captured in the
+  current session. Boxes tick off as each item is captured (press `c` for immediate capture or
   `Space`/`Enter` to skip or finish TOC).
 - **Known-book recognition:** Early captures are matched against `scans/library.sqlite` by ISBN,
   normalized title, or cover-text fingerprint. Recognized books automatically tick off items

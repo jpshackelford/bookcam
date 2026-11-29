@@ -99,8 +99,13 @@ def test_auto_orientation_rotates_preview_and_saved_captures_without_double_flip
         saved = cv2.imread(str(r.image_path))
         assert saved[0:40, 0:40].mean() < saved[-40:, -40:].mean() - 50
     # Later preview frames shown on the monitor must also have the red marker in the top-left of the image area.
-    from pageturn.ui import BANNER_H, FOOTER_H
-    last_view = shown_frames[-1][BANNER_H:-FOOTER_H]
+    from pageturn.ui import BANNER_H, FOOTER_H, PREVIEW_W
+    pane = shown_frames[-1][BANNER_H:-FOOTER_H, :PREVIEW_W]
+    # Trim black letterboxing around the centered camera frame inside the left preview pane.
+    non_black = np.where(pane.sum(axis=2) > 0)
+    y0, y1 = int(non_black[0].min()), int(non_black[0].max()) + 1
+    x0, x1 = int(non_black[1].min()), int(non_black[1].max()) + 1
+    last_view = pane[y0:y1, x0:x1]
     assert last_view[15:35, 15:35].mean() < last_view[-35:-15, -35:-15].mean() - 50
 
 
@@ -188,7 +193,8 @@ def test_identify_mode_captures_frontmatter_metadata_and_pdf(tmp_path):
 
     # Verify UI renders queue progress bar and identify banner cleanly
     canvas = render(frames[0], Status(captures=5, ocr_queued=5, ocr_done=3, pending=2, stage_title="FRONT COVER", stage_subtitle="place front cover"), 10.0)
-    assert canvas.shape[0] > 200 and canvas.shape[1] == 1100
+    from pageturn.ui import CANVAS_H, CANVAS_W
+    assert canvas.shape == (CANVAS_H, CANVAS_W, 3)
 
 
 def test_known_book_recognition_skips_completed_checklist_to_body(tmp_path):

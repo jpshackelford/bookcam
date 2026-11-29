@@ -459,7 +459,7 @@ class Pipeline:
                 )
             for r in records:
                 lbls = r.all_labels
-                self.library.record_capture(self.book_id, r.index, r.role, lbls, r.image_path.name)
+                self.library.record_capture(self.book_id, r.index, r.role, lbls, r.image_path.name, scan_dir=self.out_dir)
         return records
 
 

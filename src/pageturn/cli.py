@@ -126,7 +126,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
     )
     scanner = Scanner(
         source, pipeline, Cues(not args.no_sound, not args.no_speech),
-        None if args.no_window else Window(), DetectorConfig(),
+        None if args.no_window else Window(fullscreen=not args.windowed), DetectorConfig(),
         roi=args.roi, crop=args.crop, debug=args.debug,
         trace_path=Path(args.trace) if args.trace else None, idle_exit_s=args.idle_exit,
         rotate=rotate, orientation_detector=getattr(primary, "detect_orientation", None),
@@ -209,9 +209,10 @@ def cmd_library(args: argparse.Namespace) -> None:
         done = sum(1 for v in b.checklist.values() if v == "done")
         total = len(b.checklist) or 6
         isbn = f" | ISBN {b.isbn[0]}" if b.isbn else ""
+        pages = f" | pages: {b.scanned_pages}" if b.scanned_pages else ""
         print(
             f"#{b.id}: {b.display_title}{isbn}  "
-            f"[checklist {done}/{total}, {b.body_captures} body captures, {b.capture_count} total]  ({b.scan_dir})"
+            f"[checklist {done}/{total}, {b.body_captures} body captures, {b.capture_count} total{pages}]  ({b.scan_dir})"
         )
 
 
@@ -264,6 +265,7 @@ def main() -> None:
     scan.add_argument("--pdf-layout", choices=["page", "spread"], default="page",
                       help="searchable PDF layout: split spreads into portrait pages (default) or keep full spreads")
     scan.add_argument("--no-pdf", action="store_true", help="skip generating book.pdf on shutdown")
+    scan.add_argument("--windowed", action="store_true", help="start in a resizable window instead of fullscreen")
     scan.add_argument("--no-window", action="store_true")
     scan.add_argument("--no-sound", action="store_true")
     scan.add_argument("--no-speech", action="store_true")

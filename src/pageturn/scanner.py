@@ -11,6 +11,7 @@ import numpy as np
 from .cues import Cues
 from .detector import DetectorConfig, Observation, PageDetector, Phase
 from .hands import rotate_box_cw
+from .library import format_page_ranges
 from .metadata import FRONTMATTER_ROLES, IDENTIFY_STAGES, IdentifyStage, is_end_of_toc
 from .metrics import FrameAnalyzer, Roi, change_fraction, crop_roi, rotate_cw
 from .pipeline import CaptureRecord, Pipeline
@@ -63,7 +64,8 @@ class Scanner:
         self._toc_count = 0
         self._book_id: int | None = None
         self._book_banner = "NEW BOOK CHECKLIST" if identify else ""
-        self._last_api_error_say_t = -1e9
+        self._pages_on_file = ""
+        self._session_labels: list[str] = []
         if identify and IDENTIFY_STAGES[0].allow_non_paper:
             # Wait for the operator to place the cover (or press 'c') rather than capturing an empty desk.
             self.detector.phase = Phase.WAIT_TURN
@@ -91,21 +93,22 @@ class Scanner:
         stage = self.current_stage
         return stage.role if stage is not None else "body"
 
-    def _checklist_snapshot(self) -> tuple[list[tuple[str, str]], str]:
+    def _checklist_snapshot(self) -> tuple[list[tuple[str, str]], str, str, str]:
         with self._stage_lock:
-            if not self.identify or self._stage_idx >= len(IDENTIFY_STAGES):
-                return [], ""
-            cur_role = IDENTIFY_STAGES[self._stage_idx].role
+            session_summary = format_page_ranges(self._session_labels)
+            if not self.identify:
+                return [], self._book_banner, self._pages_on_file, session_summary
+            cur_role = IDENTIFY_STAGES[self._stage_idx].role if self._stage_idx < len(IDENTIFY_STAGES) else None
             items: list[tuple[str, str]] = []
             for s in IDENTIFY_STAGES:
                 label = s.title.title()
                 if s.role == "toc" and self._toc_count > 0:
                     label = f"{label} ({self._toc_count}p)"
                 st = self._checklist.get(s.role, "todo")
-                if s.role == cur_role and st != "done":
+                if cur_role is not None and s.role == cur_role and st != "done":
                     st = "current"
                 items.append((label, st))
-            return items, self._book_banner
+            return items, self._book_banner, self._pages_on_file, session_summary
 
     def _skip_completed_stages_locked(self) -> None:
         while self._stage_idx < len(IDENTIFY_STAGES):
@@ -216,6 +219,9 @@ class Scanner:
                         self._cw_steps = target_cw
                         self._orientation_detected = True
                         print(f"Auto-orientation updated: rotating preview and captures {target_cw * 90}°")
+        if record.result is not None and record.all_labels:
+            with self._stage_lock:
+                self._session_labels.extend(record.all_labels)
         if self.identify and record.result is not None:
             self._handle_identify_ocr(record)
         if record.needs_attention:
@@ -244,7 +250,8 @@ class Scanner:
                             if st == "done":
                                 self._checklist[r] = "done"
                         self.pipeline.checklist_state = dict(self._checklist)
-                        self._book_banner = f"KNOWN: {entry.display_title} ({entry.body_captures}p)"
+                        self._book_banner = f"KNOWN: {entry.display_title}"
+                        self._pages_on_file = entry.scanned_pages
                         self._skip_completed_stages_locked()
                         done_all = self._stage_idx >= len(IDENTIFY_STAGES)
                     print(f"Library match ({why}): {entry.display_title} (book #{entry.id}, {entry.body_captures} prior body captures)")
@@ -357,8 +364,15 @@ class Scanner:
             self.status.flagged = self.pipeline.flagged_count
             self.status.stage_title = stage.title if stage else ""
             self.status.stage_subtitle = stage.subtitle if stage else ""
-            self.status.checklist, self.status.book_banner = self._checklist_snapshot()
+            (
+                self.status.checklist,
+                self.status.book_banner,
+                self.status.pages_on_file,
+                self.status.pages_session,
+            ) = self._checklist_snapshot()
             steps = self.cw_steps
+            self.status.hand_guard_on = self.hand_guard_enabled
+            self.status.rotation_deg = steps * 90
             self.status.hand_boxes = [
                 rotate_box_cw((b.x0, b.y0, b.x1, b.y1), steps) for b in self._hand_boxes
             ]
@@ -374,6 +388,8 @@ class Scanner:
                 key = getattr(self.window, "last_key", -1)
                 if key == ord("r"):
                     self.rotate_90()
+                elif key == ord("f") and hasattr(self.window, "toggle_fullscreen"):
+                    self.window.toggle_fullscreen()
                 elif key == ord("h") and self.hand_detector is not None:
                     self.hand_guard_enabled = not self.hand_guard_enabled
                     if not self.hand_guard_enabled:

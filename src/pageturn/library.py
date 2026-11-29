@@ -46,6 +46,60 @@ def make_fingerprint(texts: list[str], max_tokens: int = 80) -> str:
     return " ".join(seen)
 
 
+_ROMAN_VAL = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _roman_to_int(s: str) -> int | None:
+    low = s.strip().lower()
+    if not low or any(ch not in _ROMAN_VAL for ch in low):
+        return None
+    total = 0
+    prev = 0
+    for ch in reversed(low):
+        v = _ROMAN_VAL[ch]
+        total = total - v if v < prev else total + v
+        prev = v
+    return total if 0 < total < 4000 else None
+
+
+def format_page_ranges(labels: list[str]) -> str:
+    """Collapse printed page labels (Roman & Arabic) into compact ranges like 'viii-ix, 28-29, 150-151'."""
+    arabic_set: set[int] = set()
+    roman_map: dict[int, str] = {}
+    other: list[str] = []
+    for raw in labels:
+        s = str(raw).strip()
+        if not s:
+            continue
+        if s.isdigit():
+            arabic_set.add(int(s))
+        else:
+            rv = _roman_to_int(s)
+            if rv is not None:
+                roman_map.setdefault(rv, s.lower())
+            elif s not in other:
+                other.append(s)
+
+    parts: list[str] = []
+
+    def _collapse_runs(nums: list[int], fmt) -> None:
+        if not nums:
+            return
+        start = prev = nums[0]
+        for n in nums[1:]:
+            if n == prev + 1:
+                prev = n
+            else:
+                parts.append(fmt(start) if start == prev else f"{fmt(start)}-{fmt(prev)}")
+                start = prev = n
+        parts.append(fmt(start) if start == prev else f"{fmt(start)}-{fmt(prev)}")
+
+    _collapse_runs(sorted(roman_map), lambda k: roman_map[k])
+    _collapse_runs(sorted(arabic_set), str)
+    parts.extend(other)
+    return ", ".join(parts)
+
+
 @dataclass
 class BookEntry:
     id: int
@@ -60,6 +114,7 @@ class BookEntry:
     scan_dir: str = ""
     capture_count: int = 0
     body_captures: int = 0
+    scanned_pages: str = ""
 
     @property
     def display_title(self) -> str:
@@ -110,23 +165,80 @@ class BookLibrary:
                 CREATE TABLE IF NOT EXISTS captures (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     book_id INTEGER NOT NULL,
+                    scan_dir TEXT NOT NULL DEFAULT '',
                     capture_index INTEGER NOT NULL,
                     role TEXT NOT NULL,
                     labels_json TEXT NOT NULL DEFAULT '[]',
                     image_name TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
-                    UNIQUE(book_id, capture_index),
+                    UNIQUE(book_id, scan_dir, capture_index),
                     FOREIGN KEY(book_id) REFERENCES books(id)
                 );
                 """
             )
+            # Seamless migration for existing DBs created before captures.scan_dir existed.
+            cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(captures)").fetchall()}
+            if "scan_dir" not in cols:
+                self._conn.executescript(
+                    """
+                    CREATE TABLE captures_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        book_id INTEGER NOT NULL,
+                        scan_dir TEXT NOT NULL DEFAULT '',
+                        capture_index INTEGER NOT NULL,
+                        role TEXT NOT NULL,
+                        labels_json TEXT NOT NULL DEFAULT '[]',
+                        image_name TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        UNIQUE(book_id, scan_dir, capture_index),
+                        FOREIGN KEY(book_id) REFERENCES books(id)
+                    );
+                    INSERT INTO captures_new (book_id, scan_dir, capture_index, role, labels_json, image_name, created_at)
+                    SELECT c.book_id, COALESCE(b.scan_dir, ''), c.capture_index, c.role, c.labels_json, c.image_name, c.created_at
+                    FROM captures c LEFT JOIN books b ON b.id = c.book_id;
+                    DROP TABLE captures;
+                    ALTER TABLE captures_new RENAME TO captures;
+                    """
+                )
             self._conn.commit()
+
+    def _scanned_pages_locked(self, book_id: int) -> dict[str, Any]:
+        rows = self._conn.execute(
+            "SELECT scan_dir, role, labels_json FROM captures WHERE book_id = ? ORDER BY id",
+            (book_id,),
+        ).fetchall()
+        all_labels: list[str] = []
+        body_captures = 0
+        sessions: set[str] = set()
+        for r in rows:
+            if r["scan_dir"]:
+                sessions.add(r["scan_dir"])
+            if r["role"] == "body":
+                body_captures += 1
+            for lbl in json.loads(r["labels_json"] or "[]"):
+                s = str(lbl).strip()
+                if s:
+                    all_labels.append(s)
+        arabic = sorted({int(s) for s in all_labels if s.isdigit()})
+        roman_pairs = sorted({(_roman_to_int(s), s.lower()) for s in all_labels if _roman_to_int(s) is not None})
+        return {
+            "arabic": arabic,
+            "roman": [p[1] for p in roman_pairs],
+            "summary": format_page_ranges(all_labels),
+            "body_captures": body_captures,
+            "sessions": len(sessions),
+        }
+
+    def scanned_pages(self, book_id: int) -> dict[str, Any]:
+        with self._lock:
+            return self._scanned_pages_locked(book_id)
 
     def _row_to_entry(self, row: sqlite3.Row) -> BookEntry:
         counts = self._conn.execute(
             "SELECT COUNT(*) AS total, SUM(CASE WHEN role = 'body' THEN 1 ELSE 0 END) AS body FROM captures WHERE book_id = ?",
             (row["id"],),
         ).fetchone()
+        pages_info = self._scanned_pages_locked(int(row["id"]))
         return BookEntry(
             id=int(row["id"]),
             title=row["title"],
@@ -140,6 +252,7 @@ class BookLibrary:
             scan_dir=row["scan_dir"] or "",
             capture_count=int(counts["total"] or 0),
             body_captures=int(counts["body"] or 0),
+            scanned_pages=pages_info["summary"],
         )
 
     def list_books(self) -> list[BookEntry]:
@@ -305,19 +418,21 @@ class BookLibrary:
         role: str,
         labels: list[str],
         image_name: str,
+        scan_dir: str | Path = "",
     ) -> None:
         now = _now_iso()
+        sdir = str(scan_dir) if scan_dir else ""
         with self._lock:
             self._conn.execute(
                 """
-                INSERT INTO captures (book_id, capture_index, role, labels_json, image_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(book_id, capture_index) DO UPDATE SET
+                INSERT INTO captures (book_id, scan_dir, capture_index, role, labels_json, image_name, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(book_id, scan_dir, capture_index) DO UPDATE SET
                     role = excluded.role,
                     labels_json = excluded.labels_json,
                     image_name = excluded.image_name
                 """,
-                (book_id, capture_index, role, json.dumps(labels), image_name, now),
+                (book_id, sdir, capture_index, role, json.dumps(labels), image_name, now),
             )
             self._conn.execute("UPDATE books SET updated_at = ? WHERE id = ?", (now, book_id))
             self._conn.commit()
