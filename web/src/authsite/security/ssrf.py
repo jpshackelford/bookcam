@@ -22,10 +22,20 @@ class BlockedURL(httpx.HTTPError):
     """The URL is not allowed to be fetched. The message is safe to show to an admin."""
 
 
+# Transition ranges that embed an IPv4 address. A NAT64 gateway turns 64:ff9b::a00:1 into 10.0.0.1,
+# and `is_global` says True for it, so these are refused outright.
+_EMBEDDED_IPV4 = tuple(
+    ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16")
+)
+
+
 def is_public_ip(value: str) -> bool:
     ip = ipaddress.ip_address(value.split("%")[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif any(ip in net for net in _EMBEDDED_IPV4):
+            return False
     return ip.is_global and not ip.is_multicast
 
 

@@ -34,6 +34,8 @@ def test_public_addresses_are_allowed(ip):
         "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "192.0.2.1",
         "::1", "fe80::1", "fc00::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:169.254.169.254",
         "fe80::1%eth0",
+        "64:ff9b::a00:1",  # NAT64 form of 10.0.0.1
+        "64:ff9b::7f00:1", "64:ff9b:1::a00:1", "2002:a00:1::1",
     ],
 )  # fmt: skip
 def test_non_public_addresses_are_blocked(ip):
