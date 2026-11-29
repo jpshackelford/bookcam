@@ -15,3 +15,7 @@ uv sync --extra macos --extra dev
 uv run pytest
 uv run pageturn scan --source 0
 ```
+
+## Contributing and releases
+
+Pull requests need a [Conventional Commit](https://www.conventionalcommits.org/) title, for example `feat: add library invites`. Merge with squash. [Release Please](https://github.com/googleapis/release-please) then opens a release PR for each component (`client`, `server`) and tags the release when you merge it. See [AGENTS.md](AGENTS.md) for the details.
