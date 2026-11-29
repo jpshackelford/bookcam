@@ -14,7 +14,7 @@
         {
           "type": "toml",
           "path": "uv.lock",
-          "jsonpath": "$.package[?(@.name=='pageturn')].version"
+          "jsonpath": "$.package[?(@.name.value=='pageturn')].version"
         }
       ]
     },
@@ -26,7 +26,7 @@
         {
           "type": "toml",
           "path": "uv.lock",
-          "jsonpath": "$.package[?(@.name=='authsite')].version"
+          "jsonpath": "$.package[?(@.name.value=='authsite')].version"
         }
       ]
     }
