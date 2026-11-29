@@ -16,6 +16,9 @@ class ProviderConfig(BaseModel):
     authorization_url: str | None = None
     token_url: str | None = None
     api_base_url: str | None = None
+    enabled: bool = True
+    allowed_email_domains: list[str] = []
+    source: Literal["env", "db"] = "env"
 
 
 class Settings(BaseSettings):

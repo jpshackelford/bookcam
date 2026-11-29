@@ -7,9 +7,10 @@ from httpx import AsyncClient, Timeout
 
 from .config import Settings, get_settings
 from .db import create_schema, make_engine, make_sessionmaker
-from .providers.registry import build_providers
-from .routes import api, auth, device, pages
+from .providers.registry import ProviderRegistry
+from .routes import admin, api, auth, device, pages
 from .security.keys import Keyring
+from .security.ssrf import Resolver, system_resolver
 from .state import AppState, RateLimiter
 from .web import BASE_DIR
 
@@ -19,8 +20,12 @@ _CSP = (
 )
 
 
-def create_app(settings: Settings | None = None, http: AsyncClient | None = None) -> FastAPI:
-    """`http` lets tests route outbound IdP calls to an in-process fake IdP."""
+def create_app(
+    settings: Settings | None = None,
+    http: AsyncClient | None = None,
+    resolver: Resolver = system_resolver,
+) -> FastAPI:
+    """`http` and `resolver` let tests route outbound IdP calls to an in-process fake IdP."""
     settings = settings or get_settings()
     owns_http = http is None
     http = http or AsyncClient(timeout=Timeout(10.0), follow_redirects=False)
@@ -35,13 +40,14 @@ def create_app(settings: Settings | None = None, http: AsyncClient | None = None
         await engine.dispose()
 
     app = FastAPI(title="authsite", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+    keyring = Keyring(settings.secret_keys)
     app.state.authsite = AppState(
         settings=settings,
-        keyring=Keyring(settings.secret_keys),
+        keyring=keyring,
         engine=engine,
         sessionmaker=make_sessionmaker(engine),
         http=http,
-        providers=build_providers(settings, http),
+        providers=ProviderRegistry(settings, keyring, http, resolver),
         device_limiter=RateLimiter(limit=10, window_seconds=60),
     )
 
@@ -51,14 +57,14 @@ def create_app(settings: Settings | None = None, http: AsyncClient | None = None
         response.headers.setdefault("Content-Security-Policy", _CSP)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        if not request.url.path.startswith("/static"):
-            response.headers.setdefault("Cache-Control", "no-store")
+        is_static = request.url.path.startswith("/static")
+        response.headers.setdefault("Cache-Control", "no-cache" if is_static else "no-store")
         if settings.cookie_secure:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
     app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
-    for router in (pages.router, auth.router, device.router, api.router):
+    for router in (pages.router, auth.router, device.router, api.router, admin.router):
         app.include_router(router)
     return app
 

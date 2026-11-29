@@ -3,13 +3,14 @@ from urllib.parse import urlencode
 from httpx import AsyncClient, HTTPError
 
 from ..config import ProviderConfig
+from ..security.ssrf import GuardedClient
 from .base import ExternalIdentity, ProviderError
 
 
 class GitHubProvider:
     """GitHub is OAuth 2.0 only (no id_token), so identity comes from the REST API."""
 
-    def __init__(self, config: ProviderConfig, http: AsyncClient):
+    def __init__(self, config: ProviderConfig, http: "AsyncClient | GuardedClient"):
         self.config = config
         self.id = config.id
         self.name = config.name
@@ -17,6 +18,16 @@ class GitHubProvider:
         self._authorize = config.authorization_url or "https://github.com/login/oauth/authorize"
         self._token = config.token_url or "https://github.com/login/oauth/access_token"
         self._api = (config.api_base_url or "https://api.github.com").rstrip("/")
+
+    async def check(self) -> str:
+        """Used by the admin 'test connection' button."""
+        try:
+            resp = await self._http.get(f"{self._api}/", headers={"Accept": "application/json"})
+        except HTTPError as exc:
+            raise ProviderError("GitHub API is unreachable") from exc
+        if resp.status_code >= 400:
+            raise ProviderError(f"GitHub API answered HTTP {resp.status_code}")
+        return f"API reachable at {self._api}."
 
     async def authorization_url(
         self, redirect_uri: str, state: str, code_challenge: str, nonce: str

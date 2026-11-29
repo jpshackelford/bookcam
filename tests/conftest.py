@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from authsite.config import ProviderConfig, Settings
 from authsite.db import create_schema
 from authsite.main import create_app
+from authsite.security.ssrf import BlockedURL
 
 from .fake_idp import (
     CLIENT_ID,
@@ -19,6 +20,20 @@ from .fake_idp import (
 
 APP_URL = "https://app.test"
 SECRET_KEYS = ["k2:" + "b" * 40]
+
+
+PUBLIC_IP = "93.184.216.34"
+HOSTS = {
+    "idp.test": [PUBLIC_IP],
+    "internal.test": ["10.0.0.5"],
+    "rebind.test": [PUBLIC_IP, "127.0.0.1"],
+}
+
+
+async def fake_resolver(host: str, port: int) -> list[str]:
+    if host not in HOSTS:
+        raise BlockedURL("host name does not resolve")
+    return HOSTS[host]
 
 
 def make_settings(db_path, **overrides) -> Settings:
@@ -60,7 +75,9 @@ def idp() -> FakeIdP:
 @pytest.fixture
 async def app(tmp_path, idp) -> FastAPI:
     outbound = httpx.AsyncClient(transport=httpx.ASGITransport(app=idp.app))
-    application = create_app(make_settings(tmp_path / "t.db"), http=outbound)
+    application = create_app(
+        make_settings(tmp_path / "t.db"), http=outbound, resolver=fake_resolver
+    )
     await create_schema(application.state.authsite.engine)
     yield application
     await application.state.authsite.engine.dispose()

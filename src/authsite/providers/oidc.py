@@ -4,6 +4,7 @@ import jwt
 from httpx import AsyncClient, HTTPError
 
 from ..config import ProviderConfig
+from ..security.ssrf import GuardedClient
 from .base import ExternalIdentity, ProviderError
 
 # Asymmetric only. HS* is excluded so a public key can never be used as an HMAC secret.
@@ -17,7 +18,7 @@ def _require_https(url: str) -> None:
 
 
 class OIDCProvider:
-    def __init__(self, config: ProviderConfig, http: AsyncClient):
+    def __init__(self, config: ProviderConfig, http: "AsyncClient | GuardedClient"):
         if not config.issuer:
             raise ValueError(f"provider {config.id}: issuer is required")
         _require_https(config.issuer)
@@ -46,16 +47,25 @@ class OIDCProvider:
             self._discovery = doc
         return self._discovery
 
+    async def _load_jwks(self) -> None:
+        doc = await self._metadata()
+        try:
+            resp = await self._http.get(doc["jwks_uri"])
+            resp.raise_for_status()
+            keys = resp.json()["keys"]
+        except (HTTPError, ValueError, KeyError) as exc:
+            raise ProviderError("could not fetch JWKS") from exc
+        self._jwks = {k.get("kid", ""): k for k in keys}
+
+    async def check(self) -> str:
+        """Used by the admin 'test connection' button."""
+        doc = await self._metadata()
+        await self._load_jwks()
+        return f"Discovery OK ({doc['issuer']}), {len(self._jwks)} signing key(s)."
+
     async def _signing_key(self, kid: str | None, refresh: bool = False) -> jwt.PyJWK:
         if refresh or not self._jwks:
-            doc = await self._metadata()
-            try:
-                resp = await self._http.get(doc["jwks_uri"])
-                resp.raise_for_status()
-                keys = resp.json()["keys"]
-            except (HTTPError, ValueError, KeyError) as exc:
-                raise ProviderError("could not fetch JWKS") from exc
-            self._jwks = {k.get("kid", ""): k for k in keys}
+            await self._load_jwks()
         jwk = self._jwks.get(kid or "")
         if jwk is None and not refresh:
             return await self._signing_key(kid, refresh=True)  # key rotation at the IdP

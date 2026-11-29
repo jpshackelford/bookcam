@@ -25,12 +25,15 @@ async def index(request: Request, user: User | None = Depends(optional_session_u
 
 @router.get("/login")
 async def login_page(
-    request: Request, next: str | None = None, user: User | None = Depends(optional_session_user)
+    request: Request,
+    next: str | None = None,
+    user: User | None = Depends(optional_session_user),
+    db: AsyncSession = Depends(get_db),
 ):
     target = safe_next(next)
     if user is not None:
         return RedirectResponse(target, status_code=303)
-    providers = [(p.id, p.name) for p in app_state(request).providers.values()]
+    providers = [(p.id, p.name) for p in await app_state(request).providers.enabled(db)]
     return render(request, "login.html", providers=providers, next=target)
 
 
@@ -44,14 +47,16 @@ async def _account_page(
 ):
     state = app_state(request)
     linked = {i.provider for i in user.identities}
-    names = {p.id: p.name for p in state.providers.values()}
+    configs = await state.providers.configs(db)
+    names = {c.id: c.name for c in configs}
+    enabled = {c.id for c in configs if c.enabled}
     return render(
         request,
         "account.html",
         status_code,
         user=user,
         identities=[(i, names.get(i.provider, i.provider)) for i in user.identities],
-        linkable=[(pid, name) for pid, name in names.items() if pid not in linked],
+        linkable=[(pid, n) for pid, n in names.items() if pid in enabled and pid not in linked],
         pats=await tokens.list_pats(db, user),
         is_active=tokens.is_active,
         scopes=SCOPES,

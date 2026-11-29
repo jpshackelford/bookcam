@@ -13,7 +13,7 @@ a { color:var(--accent); }
 .btn.danger { color:var(--bad); }
 .btn.block { display:block; width:100%; text-align:center; margin:.5rem 0; }
 form.inline { display:inline; }
-input[type=text], select { padding:.5rem; border:1px solid var(--line); border-radius:6px; font:inherit; }
+input[type=text], input[type=password], select { padding:.5rem; border:1px solid var(--line); border-radius:6px; font:inherit; }
 label { margin-right:1rem; }
 table { width:100%; border-collapse:collapse; }
 th, td { text-align:left; padding:.4rem .25rem; border-bottom:1px solid var(--line); font-size:.9rem; }
@@ -21,3 +21,4 @@ th, td { text-align:left; padding:.4rem .25rem; border-bottom:1px solid var(--li
 .error { color:var(--bad); }
 code.secret { display:block; padding:.75rem; background:#0d1117; color:#e6edf3; border-radius:6px; word-break:break-all; user-select:all; }
 .usercode { font:700 2rem/1.2 ui-monospace, monospace; letter-spacing:.15em; }
+.hint { display:block; margin-top:.25rem; font-size:.875rem; }

@@ -17,3 +17,10 @@ Plan and decisions: `docs/PLAN.md`. Run/usage: `README.md`.
 - Token management routes use the session cookie only; never accept a PAT there.
 - Secrets in `.env`/DB are never logged or returned; PAT plaintext exists only in the create response.
 - Tests that target a security check should be mutation-checked: break the check, see a test fail.
+- Server-side fetches of admin-supplied URLs go through `GuardedClient` (`security/ssrf.py`), which
+  `ProviderRegistry` applies to database providers. Do not call `httpx` directly for those URLs.
+- Admin POSTs depend on `admin_user_csrf`; admin pages on `admin_page_user`. Admin rights are granted
+  only by `python -m authsite.manage`, never from provider claims.
+- Never put secret values in `audit.record(..., detail=...)`; record field names only.
+- Tests with in-process fakes cannot see real TLS or pooling behaviour. Check `security/ssrf.py`
+  changes once against a real https host.

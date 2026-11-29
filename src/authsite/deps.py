@@ -101,3 +101,21 @@ def pat_auth(scope: str):
 def login_redirect_url(request: Request) -> str:
     target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     return f"/login?next={quote(target, safe='')}"
+
+
+async def admin_page_user(
+    request: Request, user: User | None = Depends(optional_session_user)
+) -> User:
+    if user is None:
+        raise HTTPException(303, headers={"Location": login_redirect_url(request)})
+    if not user.is_admin:
+        raise HTTPException(403, "administrator access required")
+    return user
+
+
+async def admin_user_csrf(
+    _: None = Depends(check_origin), user: User = Depends(session_user)
+) -> User:
+    if not user.is_admin:
+        raise HTTPException(403, "administrator access required")
+    return user

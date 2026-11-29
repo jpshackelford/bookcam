@@ -234,3 +234,11 @@ async def test_security_headers_present(browser):
     assert resp.headers["x-content-type-options"] == "nosniff"
     assert resp.headers["cache-control"] == "no-store"
     assert "strict-transport-security" in resp.headers
+
+
+async def test_static_files_are_revalidated_not_stored_or_cached_blindly(browser):
+    resp = await browser.client.get("/static/style.css")
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "no-cache"
+    assert "etag" in resp.headers
+    assert "content-security-policy" in resp.headers

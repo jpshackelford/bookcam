@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Connection test{% endblock %}
+{% block content %}
+{% include "admin/nav.html" %}
+<div class="card">
+  <h1>Connection test: {{ provider.name }}</h1>
+  {% if ok %}<p>&#10003; {{ message }}</p>{% else %}<p class="error">&#10007; {{ message }}</p>{% endif %}
+  <p><a class="btn" href="/admin/providers">Back</a></p>
+</div>
+{% endblock %}

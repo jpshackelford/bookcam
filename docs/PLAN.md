@@ -28,19 +28,35 @@
 
 ## Phases
 
-- **Phase 1 (this change):** project scaffold, security primitives, Google/GitHub/generic OIDC,
+- **Phase 1 (done):** project scaffold, security primitives, Google/GitHub/generic OIDC,
   sessions, account linking, PAT API + UI, device flow, CLI, tests with a fake IdP.
-- **Phase 2:** admin UI to configure providers in the DB (secrets encrypted at rest with the
-  keyring-derived field key), email-domain allowlists, claim mapping, group-to-role mapping.
-  **SSRF guard** on server-side fetch of admin-supplied discovery URLs (not needed while providers
-  come from operator-controlled config).
-- **Phase 3:** SAML 2.0 SP (`python3-saml`, `xmlsec`, `defusedxml`), SP metadata endpoint,
-  IdP metadata import.
-- **Phase 4:** optional local password provider (Argon2id) for bootstrapping, invite tokens,
-  shared rate limiting (Redis) instead of the in-process limiter, audit log, PAT scopes per route.
+- **Phase 2 (done):** admin UI for providers, stored in the database. See "Phase 2 design".
+- **Phase 3:** optional local password provider (Argon2id) for bootstrapping, invite tokens,
+  shared rate limiting (Redis) instead of the in-process limiter, PAT scopes per route,
+  claim mapping and group-to-role mapping, an admin page for users, Alembic migrations.
 
-## Known limitations of phase 1
+SAML is out of scope: the project does not need it.
+
+## Phase 2 design
+
+| Topic | Decision | Why |
+| --- | --- | --- |
+| Where providers live | Environment providers (bootstrap, read-only in the UI) plus `auth_providers` rows. The environment wins on an id clash. | You need one provider to sign in before you can open the admin UI. |
+| Freshness | The registry reads the database on each use and rebuilds a provider only when its config fingerprint changes. | Changes apply at once on every worker; discovery/JWKS caches survive between requests. |
+| Secrets | Client secrets are encrypted with a key derived from the keyring (JWE, `dir` + `A256GCM`), never rendered, never logged, never put in audit details. | Rotation works like the session keys: new key first, old keys decrypt. |
+| Who is admin | `users.is_admin`, granted only by `python -m authsite.manage grant-admin`. | Never trust an email address that a provider asserts. |
+| New providers | Created **disabled**. Test the connection, then enable. | A typo cannot break sign-in. |
+| SSRF | Database providers fetch through `GuardedClient`: https only, resolve once, refuse unless every address is public, connect to that IP with the original Host and TLS name, `Connection: close`, no redirects, 1 MiB cap on the decoded body. Environment providers are operator-trusted and skip it. | Admin-supplied URLs are fetched by the server. Pinning the IP closes DNS rebinding. `Connection: close` stops a TLS connection verified for host A being reused for host B on the same IP. |
+| Lock-out rules | Cannot disable or delete the last enabled provider. Cannot delete a provider people have signed in with (disable it). | An admin mistake must not lock everyone out. |
+| Domain allowlist | Per provider. Needs a *verified* email in a listed domain; subdomains are not implied. Applies to sign-in and linking. | Limits who can use a shared IdP such as Google. |
+| Audit | `audit_events` records create, update (field names only), enable, disable, delete, test. | Changes to sign-in are security relevant. |
+
+Not done in phase 2: claim and group mapping (needs a role model first), and SAML (dropped).
+
+## Known limitations
 
 - The device-code verification rate limiter is in-process. Run one worker or move it to Redis.
 - Sessions are stateless JWTs (default 8 h). Revoke-all uses `users.session_version`.
-- Schema is created with `create_all`. Add Alembic before the first production deploy.
+- Schema is created with `create_all`, which does not alter existing tables. Phase 2 added
+  `users.is_admin`, so delete a phase 1 development database or add the column by hand. Add Alembic
+  before the first production deploy.

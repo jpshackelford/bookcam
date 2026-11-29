@@ -14,7 +14,7 @@ from ..deps import (
     session_user_csrf,
 )
 from ..models import User
-from ..providers.base import ProviderError
+from ..providers.base import ExternalIdentity, ProviderError
 from ..security.misc import pkce_pair, safe_next, sha256_hex
 from ..security.sessions import issue_session
 from ..security.state import InvalidState, open_state, seal_state
@@ -26,6 +26,15 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 BINDING_COOKIE = "oauth_binding"
+
+
+def domain_allowed(allowed: list[str], identity: ExternalIdentity) -> bool:
+    """Empty allowlist: everyone. Otherwise a *verified* email in a listed domain is required."""
+    if not allowed:
+        return True
+    if not identity.email or not identity.email_verified:
+        return False
+    return identity.email.rpartition("@")[2].lower() in allowed
 
 
 def _redirect_uri(state: AppState, provider_id: str) -> str:
@@ -47,10 +56,15 @@ def set_session_cookie(response: Response, state: AppState, user: User) -> None:
 
 
 async def _begin(
-    request: Request, provider_id: str, mode: str, next_url: str | None, user_id: str | None
+    request: Request,
+    db: AsyncSession,
+    provider_id: str,
+    mode: str,
+    next_url: str | None,
+    user_id: str | None,
 ) -> Response:
     state = app_state(request)
-    provider = state.providers.get(provider_id)
+    provider = await state.providers.get(db, provider_id)
     if provider is None:
         raise HTTPException(404, "unknown provider")
 
@@ -90,17 +104,25 @@ async def _begin(
 
 
 @router.get("/auth/{provider_id}/login")
-async def login(request: Request, provider_id: str, next: str | None = None):
-    return await _begin(request, provider_id, "login", next, None)
+async def login(
+    request: Request,
+    provider_id: str,
+    next: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    return await _begin(request, db, provider_id, "login", next, None)
 
 
 @router.get("/auth/{provider_id}/link")
 async def link(
-    request: Request, provider_id: str, user: User | None = Depends(optional_session_user)
+    request: Request,
+    provider_id: str,
+    user: User | None = Depends(optional_session_user),
+    db: AsyncSession = Depends(get_db),
 ):
     if user is None:
         return RedirectResponse("/login?next=/account", status_code=303)
-    return await _begin(request, provider_id, "link", "/account", user.id)
+    return await _begin(request, db, provider_id, "link", "/account", user.id)
 
 
 @router.get("/auth/{provider_id}/callback")
@@ -114,7 +136,7 @@ async def callback(
     current_user: User | None = Depends(optional_session_user),
 ):
     app = app_state(request)
-    provider = app.providers.get(provider_id)
+    provider = await app.providers.get(db, provider_id)
     if provider is None:
         raise HTTPException(404, "unknown provider")
     if error or not code or not state:
@@ -136,6 +158,9 @@ async def callback(
     except ProviderError:
         log.exception("login with %s failed", provider_id)
         return error_page(request, "The provider could not verify your sign-in.", 401)
+
+    if not domain_allowed(provider.config.allowed_email_domains, identity):
+        return error_page(request, "Your email address is not allowed to sign in here.", 403)
 
     if flow["m"] == "link":
         if current_user is None or current_user.id != flow["u"]:

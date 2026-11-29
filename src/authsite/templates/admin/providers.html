@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Providers{% endblock %}
+{% block content %}
+{% include "admin/nav.html" %}
+{% if notice %}<p class="card">{{ notice }}</p>{% endif %}
+{% if error %}<p class="card error">{{ error }}</p>{% endif %}
+
+<div class="card">
+  <h1>Sign-in providers</h1>
+  <table>
+    <tr><th>Name</th><th>Type</th><th>Status</th><th>Sign-ins</th><th></th></tr>
+    {% for p in env_providers %}
+    <tr>
+      <td>{{ p.name }}<br><span class="muted">{{ p.id }} &middot; managed in the environment</span></td>
+      <td>{{ p.kind }}</td>
+      <td>enabled</td>
+      <td>{{ counts.get(p.id, 0) }}</td>
+      <td>
+        <form class="inline" method="post" action="/admin/providers/{{ p.id }}/test">
+          <button class="btn" type="submit">Test</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    {% for p in db_providers %}
+    <tr>
+      <td><a href="/admin/providers/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{{ p.id }}</span></td>
+      <td>{{ p.kind }}</td>
+      <td>{% if p.enabled %}enabled{% else %}<span class="muted">disabled</span>{% endif %}</td>
+      <td>{{ counts.get(p.id, 0) }}</td>
+      <td>
+        <form class="inline" method="post" action="/admin/providers/{{ p.id }}/test">
+          <button class="btn" type="submit">Test</button>
+        </form>
+        {% if p.enabled %}
+        <form class="inline" method="post" action="/admin/providers/{{ p.id }}/disable">
+          <button class="btn" type="submit">Disable</button>
+        </form>
+        {% else %}
+        <form class="inline" method="post" action="/admin/providers/{{ p.id }}/enable">
+          <button class="btn primary" type="submit">Enable</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card">
+  <h2>Add a provider</h2>
+  <p>
+    <a class="btn" href="/admin/providers/new?preset=google">Google</a>
+    <a class="btn" href="/admin/providers/new?preset=github">GitHub</a>
+    <a class="btn" href="/admin/providers/new?preset=microsoft">Microsoft</a>
+    <a class="btn" href="/admin/providers/new?preset=okta">Okta</a>
+    <a class="btn" href="/admin/providers/new?preset=oidc">Other OIDC</a>
+  </p>
+</div>
+{% endblock %}

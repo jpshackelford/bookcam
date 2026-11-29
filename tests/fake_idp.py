@@ -49,6 +49,7 @@ class FakeIdP:
         self.signing_key_override: rsa.RSAPrivateKey | None = None
         self.hs256_confusion = False
         self.codes: dict[str, dict] = {}
+        self.seen: list[tuple[str, str]] = []  # (connected-to host, Host header)
         self.app = self._build()
 
     def _jwks(self) -> dict:
@@ -87,6 +88,11 @@ class FakeIdP:
 
     def _build(self) -> FastAPI:
         app = FastAPI()
+
+        @app.middleware("http")
+        async def record(request: Request, call_next):
+            self.seen.append((request.scope["server"][0], request.headers.get("host", "")))
+            return await call_next(request)
 
         @app.get("/.well-known/openid-configuration")
         def discovery():
@@ -169,6 +175,10 @@ class FakeIdP:
             if entry is None:
                 return {"error": "bad_verification_code"}  # GitHub answers 200 with an error body
             return {"access_token": "gh-access", "token_type": "bearer"}
+
+        @app.get("/gh/api/")
+        def gh_root():
+            return {"current_user_url": "https://idp.test/gh/api/user"}
 
         @app.get("/gh/api/user")
         def gh_user(authorization: str = Header()):

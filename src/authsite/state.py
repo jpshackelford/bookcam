@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from .config import Settings
-from .providers.registry import AnyProvider
+from .providers.registry import ProviderRegistry
 from .security.keys import Keyring
 
 
@@ -35,5 +35,5 @@ class AppState:
     engine: AsyncEngine
     sessionmaker: async_sessionmaker[AsyncSession]
     http: AsyncClient
-    providers: dict[str, AnyProvider]
+    providers: ProviderRegistry
     device_limiter: RateLimiter
