@@ -22,7 +22,7 @@ def run_detector(frames: list[np.ndarray], config: DetectorConfig = DetectorConf
         change = 0.0 if previous is None else change_fraction(previous, a.small)
         previous = a.small
         novelty = None if captured is None else change_fraction(captured, a.small)
-        capture = detector.update(Observation(i / FPS, change, a.sharpness, a.ink, novelty, payload=(i, a.small)))
+        capture = detector.update(Observation(i / FPS, change, a.sharpness, a.ink, novelty, payload=(i, a.small), paper=a.paper))
         if capture:
             captured = capture.payload[1]
             found.append(Found(capture, capture.payload[0]))

@@ -106,3 +106,104 @@ def test_repeated_malformed_replies_raise(server, page_image):
 def test_missing_legible_field_defaults_to_legible():
     result = parse_response(json.dumps({"pages": [{"position": "single", "page_number": "null", "text": "x"}]}))
     assert result.legible and result.pages[0].label is None
+
+
+def test_parse_response_allows_unescaped_newlines_and_preamble():
+    from pageturn.ocr.llm import parse_response
+
+    raw = (
+        "Here is the transcription:\n```json\n"
+        "{\"pages\": [{\"position\": \"single\", \"page_number\": \"5\", "
+        "\"text\": \"Line one\nLine two\"}], \"legible\": true, \"issues\": []}"
+        "\n```"
+    )
+    res = parse_response(raw)
+    assert len(res.pages) == 1
+    assert res.pages[0].label == "5"
+    assert "Line one\nLine two" == res.pages[0].text
+
+
+def test_resolve_llm_config_supports_gemini_and_local(monkeypatch):
+    from pageturn.ocr.llm import GEMINI_OPENAI_BASE_URL, resolve_llm_config
+
+    for k in ("PAGETURN_LLM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    m, url, key, effort = resolve_llm_config()
+    assert m == "gemini-flash-lite-latest"
+    assert url == GEMINI_OPENAI_BASE_URL
+    assert key == "test-gem-key"
+    assert effort is None
+
+    m2, url2, key2, effort2 = resolve_llm_config(model="gemini-flash-latest")
+    assert m2 == "gemini-flash-latest"
+    assert url2 == GEMINI_OPENAI_BASE_URL
+    assert effort2 == "none"
+
+    m3, url3, key3, effort3 = resolve_llm_config(model="gemma3:4b", base_url="http://127.0.0.1:11434/v1")
+    assert m3 == "gemma3:4b" and url3 == "http://127.0.0.1:11434/v1" and key3 == "local" and effort3 is None
+
+
+def test_resolve_llm_config_ignores_unrelated_llm_model_env(monkeypatch):
+    from pageturn.ocr.llm import GEMINI_OPENAI_BASE_URL, resolve_llm_config
+
+    for k in ("PAGETURN_LLM_API_KEY", "PAGETURN_LLM_MODEL", "PAGETURN_LLM_BASE_URL", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    # Simulate another tool (e.g. OpenHands) setting generic LLM_MODEL / LLM_BASE_URL in the shell
+    monkeypatch.setenv("LLM_MODEL", "litellm_proxy/unrelated-model")
+    monkeypatch.setenv("LLM_BASE_URL", "https://proxy.example.com")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+
+    m, url, key, _ = resolve_llm_config()
+    assert m == "gemini-flash-lite-latest"
+    assert url == GEMINI_OPENAI_BASE_URL
+    assert key == "gem-key"
+
+
+def test_recitation_filter_raises_and_proofread_patches_local_text(tmp_path):
+    import cv2
+    import numpy as np
+    import pytest
+    from pageturn.ocr.base import OcrResult, PageText
+    from pageturn.ocr.llm import LlmOcr, RecitationBlockedError
+
+    img = tmp_path / "page.jpg"
+    cv2.imwrite(str(img), np.full((200, 300, 3), 240, np.uint8))
+
+    class _Msg:
+        def __init__(self, content):
+            self.content = content
+
+    class _Choice:
+        def __init__(self, content, finish_reason):
+            self.message = _Msg(content)
+            self.finish_reason = finish_reason
+
+    class _Resp:
+        def __init__(self, content, finish_reason):
+            self.choices = [_Choice(content, finish_reason)]
+
+    calls = []
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return _Resp(None, "content_filter: RECITATION")
+            return _Resp(
+                '{"replacements": [{"find": "Corpus Christ", "replace": "Corpus Christi"}, {"find": "1948", "replace": "1347"}], "legible": true, "issues": []}',
+                "stop",
+            )
+
+    ocr = LlmOcr("gemini-flash-lite-latest", "https://example.invalid/v1", "test-key")
+    ocr.client = type("C", (), {"chat": type("Ch", (), {"completions": _FakeCompletions()})()})()
+
+    with pytest.raises(RecitationBlockedError):
+        ocr.read(img)
+    assert len(calls) == 1  # must not waste a duplicate retry on RECITATION
+
+    local = OcrResult(pages=[PageText("single", "viii", "John Hatcher, Corpus Christ College, 1948.")])
+    patched = ocr.proofread(img, local)
+    assert patched.legible
+    assert patched.pages[0].label == "viii"
+    assert patched.pages[0].text == "John Hatcher, Corpus Christi College, 1347."
