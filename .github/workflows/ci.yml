@@ -29,7 +29,7 @@ jobs:
               - 'client/**'
               - '.github/workflows/ci.yml'
             server:
-              - 'web/**'
+              - 'server/**'
               - '.github/workflows/ci.yml'
 
   client:
@@ -70,14 +70,14 @@ jobs:
         python: ["3.11", "3.13"]
     defaults:
       run:
-        working-directory: web
+        working-directory: server
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
           enable-cache: true
-          cache-dependency-glob: web/uv.lock
+          cache-dependency-glob: server/uv.lock
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
