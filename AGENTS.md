@@ -21,6 +21,7 @@ Monorepo. `client/` is the Mac scanner (`pageturn`). `server/` is the server. Pl
 - Work that needs nothing unmerged (client, CI, docs) gets its own PR or its own stack from `main`.
 - Add a PR to a stack on the website (**Add to stack**), with `gh stack` (needs gh 2.90 or later), or with `POST /repos/{owner}/{repo}/stacks/{n}/add` (`pull_requests`: new PR numbers, bottom first).
 - After changing a lower branch, rebase the layers above (**Rebase stack**, or `gh stack rebase` then `gh stack push`). Merging needs a linear stack.
+- `gh stack` tracks stacks in `.git/gh-stack` (adopt one with `gh stack checkout <stack number>`). It rebases branches checked out in other worktrees, but stops if any of them has uncommitted or untracked files.
 - Merge from the bottom up. Merging a PR also merges every PR below it, each as its own squashed commit, and the PRs above move to `main`. To merge through the API, use the async merge endpoint (`PUT .../pulls/{n}/merge-async`); the old merge endpoint does not support stacks.
 
 ## Easy to break
