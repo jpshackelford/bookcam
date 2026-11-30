@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -6,7 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from httpx import AsyncClient, Timeout
 
 from .config import Settings, get_settings
-from .db import create_schema, make_engine, make_sessionmaker
+from .db import make_engine, make_sessionmaker
+from .migrate import current, head, pending, upgrade
 from .providers.registry import ProviderRegistry
 from .routes import admin, api, auth, device, pages
 from .security.keys import Keyring
@@ -14,10 +16,35 @@ from .security.ssrf import Resolver, system_resolver
 from .state import AppState, RateLimiter
 from .web import BASE_DIR
 
+logger = logging.getLogger(__name__)
+
 _CSP = (
     "default-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'; "
     "form-action 'self' https:; base-uri 'none'"
 )
+
+
+async def _ensure_schema(database_url: str, auto_migrate: bool) -> None:
+    """Migrate to head, or refuse to start if a migration is pending.
+
+    The schema only ever changes through Alembic; there is no other fallback.
+    """
+    if auto_migrate:
+        await upgrade(database_url)
+        return
+    if await pending(database_url):
+        current_rev, head_rev = await current(database_url), head()
+        logger.error(
+            "Pending migration: database is at %s, head is %s. Run: "
+            "python -m bookcam_server.manage db upgrade",
+            current_rev,
+            head_rev,
+        )
+        raise RuntimeError(
+            f"Pending migration: database is at {current_rev}, head is {head_rev}. "
+            "BOOKCAM_AUTO_MIGRATE is false, so the server refuses to start. Run: "
+            "python -m bookcam_server.manage db upgrade"
+        )
 
 
 def create_app(
@@ -33,7 +60,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        await create_schema(engine)
+        await _ensure_schema(settings.database_url, settings.auto_migrate)
         yield
         if owns_http:
             await http.aclose()

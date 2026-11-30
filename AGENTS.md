@@ -21,3 +21,4 @@ Monorepo. `client/` is the Mac scanner (`pageturn`). `server/` is the server. Pl
 - `uv.lock` records the project's own version. The config bumps it with `extra-files`. If the lockfile goes stale, `uv sync --locked` fails in CI.
 - Release PRs are opened with `GITHUB_TOKEN`, so GitHub does not run CI on them. CI runs on `main` after the merge. Branch protection that requires `CI passed` on the release PR needs a PAT or GitHub App token in the release workflow.
 - Server rules (migrations, permissions, security conventions) live in issue #5. Existing server notes are in `server/AGENTS.md`.
+- Server schema changes: see `server/docs/migrations.md` for how to write an Alembic migration.

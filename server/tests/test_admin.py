@@ -2,14 +2,13 @@ import httpx
 import pytest
 from sqlalchemy import select, update
 
-from bookcam_server.db import create_schema
 from bookcam_server.main import create_app
 from bookcam_server.models import AuditEvent, AuthProvider, Identity, User
 from bookcam_server.security import fieldcrypt
 from bookcam_server.security.keys import Keyring
 from bookcam_server.security.sessions import issue_session
 
-from .conftest import SECRET_KEYS, Browser, fake_resolver, make_settings
+from .conftest import SECRET_KEYS, Browser, copy_migrated_db, fake_resolver, make_settings
 from .fake_idp import CLIENT_ID, CLIENT_SECRET, GH_CLIENT_ID, GH_CLIENT_SECRET
 
 SECRET = "TOPSECRETVALUE-do-not-leak"
@@ -475,13 +474,11 @@ async def test_unused_provider_can_be_deleted_and_is_audited(app, admin):
 
 
 @pytest.fixture
-async def bare(tmp_path, idp):
+async def bare(tmp_path, migration_template, idp):
     """An app with NO environment providers, as after the bootstrap provider is removed."""
+    db_path = copy_migrated_db(migration_template, tmp_path / "bare.db")
     outbound = httpx.AsyncClient(transport=httpx.ASGITransport(app=idp.app))
-    app = create_app(
-        make_settings(tmp_path / "bare.db", providers=[]), http=outbound, resolver=fake_resolver
-    )
-    await create_schema(app.state.bookcam.engine)
+    app = create_app(make_settings(db_path, providers=[]), http=outbound, resolver=fake_resolver)
     async with app.state.bookcam.sessionmaker() as db:
         user = User(email="root@example.com", name="Root", is_admin=True)
         db.add(user)
