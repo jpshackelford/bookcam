@@ -1,0 +1,5 @@
+{
+ "url": "https://lx2.loc.gov/sru/voyager?version=1.1&operation=searchRetrieve&query=dc.title%3D%22The+Call+of+the+Wild%22+and+dc.creator%3D%22london%22+and+dc.date%3D1903&maximumRecords=10&recordSchema=mods",
+ "status": 200,
+ "headers": {}
+}

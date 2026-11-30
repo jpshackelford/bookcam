@@ -1,0 +1,5 @@
+{
+ "url": "https://archive.org/advancedsearch.php?q=mediatype%3Atexts+AND+%28identifier%3A%28introductiontoal00corm_453%29+OR+lccn%3A%282009008593%29+OR+oclc-id%3A%28311310321+OR+676697295%29+OR+isbn%3A%289780262033848+OR+9780262533058%29%29&rows=20&output=json&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=date&fl%5B%5D=publisher&fl%5B%5D=access-restricted-item&sort%5B%5D=date+asc",
+ "status": 200,
+ "headers": {}
+}

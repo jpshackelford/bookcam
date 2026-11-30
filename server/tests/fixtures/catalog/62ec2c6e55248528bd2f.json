@@ -1,0 +1,5 @@
+{
+ "url": "https://lx2.loc.gov/sru/voyager?version=1.1&operation=searchRetrieve&query=bath.isbn%3D9780262033848+or+bath.isbn%3D0262033844&maximumRecords=10&recordSchema=mods",
+ "status": 200,
+ "headers": {}
+}
