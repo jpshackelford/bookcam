@@ -1,12 +1,34 @@
 """Data types shared by the catalog sources, the matcher and the text fetcher."""
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 Access = Literal["full", "view_only", "unverified", "restricted"]
 """full: public domain, downloadable. view_only: read online. unverified: downloadable but may be
-in copyright, so never fetched automatically. restricted: lending-only, no text."""
+in copyright, so fetched only with proof of possession. restricted: lending-only, no text."""
 TextMatch = Literal["edition", "work"]
+Basis = Literal["public_domain", "possession"]
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class Possession:
+    """Proof that the owner holds the physical book: their own captures of its title and
+    copyright pages. The caller is responsible for tying it to the book the text is for."""
+
+    title_sha256: str
+    copyright_sha256: str
+    captured_at: str | None = None
+    camera: str | None = None
+
+    def __post_init__(self) -> None:
+        for digest in (self.title_sha256, self.copyright_sha256):
+            if not _SHA256.fullmatch(digest):
+                raise ValueError(f"not a lowercase hex SHA-256: {digest!r}")
+        if self.title_sha256 == self.copyright_sha256:
+            raise ValueError("the title page and copyright page must be different captures")
 
 
 @dataclass
@@ -87,6 +109,8 @@ class PageText:
 class BookText:
     source: TextSource
     pages: list[PageText]
+    basis: Basis
+    possession: Possession | None = None
 
     @property
     def text(self) -> str:

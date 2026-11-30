@@ -30,9 +30,11 @@ Plan and decisions: `docs/PLAN.md`. Run/usage: `README.md`.
   Archive. Tests replay real responses from `tests/fixtures/catalog/`; refresh them with
   `CATALOG_RECORD=1 uv run pytest tests/test_catalog.py`. Try it by hand with
   `uv run python -m bookcam_server.catalog lookup --help`.
-- Catalog text policy: only `access="full"` (US public domain by year) is fetched automatically.
-  `unverified` (downloadable, maybe in copyright) needs `allow_unverified=True`; `restricted`
-  (lending-only) and HathiTrust (`view_only`) are never downloaded.
+- Catalog text policy (#5 decisions): `access="full"` (US public domain by year) is fetched with
+  `basis="public_domain"`. `unverified` (downloadable, maybe in copyright) needs a `Possession`
+  (hashes of the owner's title and copyright page captures) and gets `basis="possession"`.
+  `restricted` (lending-only) and HathiTrust (`view_only`) are never downloaded. Never commit the
+  text of an in-copyright item as a test fixture; use a synthetic item.
 - Every model change needs an Alembic migration (`docs/migrations.md`). The empty-diff test in
   `tests/test_migrations.py` (`compare_metadata` against `Base.metadata`) enforces this: a model
   change with no matching migration fails that test. There is no `create_all` fallback anywhere.

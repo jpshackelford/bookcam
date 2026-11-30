@@ -10,7 +10,7 @@ import httpx
 from . import archive, hathitrust, loc, openlibrary
 from .matching import merge_editions, rank
 from .normalize import normalize_isbn, normalize_lccn
-from .records import BookQuery, BookText, Edition, TextSource, TextUnavailable
+from .records import Basis, BookQuery, BookText, Edition, Possession, TextSource, TextUnavailable
 
 USER_AGENT = "bookcam/0.1 (+https://github.com/jpshackelford/bookcam)"
 T = TypeVar("T")
@@ -84,11 +84,19 @@ async def find_texts(client: httpx.AsyncClient, edition: Edition) -> Results[Tex
 
 
 async def fetch_text(
-    client: httpx.AsyncClient, source: TextSource, allow_unverified: bool = False
+    client: httpx.AsyncClient, source: TextSource, possession: Possession | None = None
 ) -> BookText:
-    """Download a source's text. Sources that may be in copyright need `allow_unverified`."""
-    if source.access == "unverified" and not allow_unverified:
-        raise TextUnavailable(f"{source.id} may be in copyright; fetch it only on request")
-    if source.access in ("full", "unverified") and source.provider == "internet_archive":
-        return await archive.fetch_text(client, source)
-    raise TextUnavailable(f"{source.id} is {source.access.replace('_', '-')}: {source.url}")
+    """Download a source's text. A source that may be in copyright needs proof of possession."""
+    basis: Basis
+    if source.access == "full":
+        basis = "public_domain"
+    elif source.access == "unverified" and possession is not None:
+        basis = "possession"
+    elif source.access == "unverified":
+        raise TextUnavailable(f"{source.id} may be in copyright and needs proof of possession")
+    else:
+        raise TextUnavailable(f"{source.id} is {source.access.replace('_', '-')}: {source.url}")
+    if source.provider != "internet_archive":
+        raise TextUnavailable(f"{source.provider} text cannot be downloaded: {source.url}")
+    pages = await archive.fetch_pages(client, source)
+    return BookText(source, pages, basis, possession if basis == "possession" else None)

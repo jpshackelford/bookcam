@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from .normalize import first_year, surname
-from .records import Access, BookText, Edition, PageText, TextMatch, TextSource, TextUnavailable
+from .records import Access, Edition, PageText, TextMatch, TextSource, TextUnavailable
 
 SEARCH_URL = "https://archive.org/advancedsearch.php"
 METADATA_URL = "https://archive.org/metadata/{id}"
@@ -22,7 +22,9 @@ def _term(text: str) -> str:
 
 
 def _any_of(field: str, values: list[str]) -> str:
-    return f"{field}:(" + " OR ".join(_term(v) for v in values) + ")"
+    """Exact identifiers, quoted so hyphens in Internet Archive identifiers are not operators."""
+    terms = [re.sub(r"[^\w.-]", "", v) for v in values]
+    return f"{field}:(" + " OR ".join(f'"{t}"' for t in terms if t) + ")"
 
 
 async def _search(client: httpx.AsyncClient, q: str, rows: int) -> list[dict[str, Any]]:
@@ -100,7 +102,7 @@ async def _download(client: httpx.AsyncClient, identifier: str, name: str) -> by
     return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
 
 
-async def fetch_text(client: httpx.AsyncClient, source: TextSource) -> BookText:
+async def fetch_pages(client: httpx.AsyncClient, source: TextSource) -> list[PageText]:
     """Download OCR text, split into leaves with printed page numbers when the item has them."""
     response = await client.get(METADATA_URL.format(id=source.id))
     response.raise_for_status()
@@ -122,14 +124,13 @@ async def fetch_text(client: httpx.AsyncClient, source: TextSource) -> BookText:
             raw = json.loads(await _download(client, source.id, by_format["Page Numbers JSON"]))
             # Leaf numbers here count scan images from 0, the same order as the page index.
             numbers = {p["leafNum"]: p["pageNumber"] for p in raw["pages"] if p.get("pageNumber")}
-        pages = [
+        return [
             PageText(leaf=leaf, page=numbers.get(leaf), text=text[start:end].strip())
             for leaf, (start, end, *_) in enumerate(index)
         ]
-        return BookText(source=source, pages=pages)
 
     if by_format.get("DjVuTXT"):
         text = (await _download(client, source.id, by_format["DjVuTXT"])).decode("utf-8")
-        return BookText(source=source, pages=[PageText(leaf=None, page=None, text=text.strip())])
+        return [PageText(leaf=None, page=None, text=text.strip())]
 
     raise TextUnavailable(f"{source.id} has no OCR text on the Internet Archive")

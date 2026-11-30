@@ -8,13 +8,15 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import BookQuery, TextUnavailable, archive, fetch_text, find_texts, lookup, new_client
-from .records import Edition
+from .records import Edition, Possession
 
 
 def _query(args: argparse.Namespace) -> BookQuery:
@@ -76,14 +78,36 @@ async def _lookup(args: argparse.Namespace) -> int:
     return 0 if found.items else 1
 
 
+def possession_from_scan(scan_dir: Path) -> Possession:
+    """Proof of possession from a pageturn scan folder that captured the title and copyright
+    pages. pageturn writes no EXIF, so the capture time is the image file's modification time."""
+    roles = json.loads((scan_dir / "metadata.json").read_text()).get("frontmatter_images") or {}
+    images = {}
+    for role in ("title_page", "copyright_page"):
+        if not roles.get(role):
+            raise ValueError(f"{scan_dir} has no {role.replace('_', ' ')} capture")
+        images[role] = scan_dir / "pages" / roles[role][0]
+    mtime = images["title_page"].stat().st_mtime
+    return Possession(
+        title_sha256=hashlib.sha256(images["title_page"].read_bytes()).hexdigest(),
+        copyright_sha256=hashlib.sha256(images["copyright_page"].read_bytes()).hexdigest(),
+        captured_at=datetime.fromtimestamp(mtime, UTC).isoformat(),
+    )
+
+
 async def _fetch(args: argparse.Namespace) -> int:
+    try:
+        possession = possession_from_scan(Path(args.owned_scan)) if args.owned_scan else None
+    except (OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return 1
     async with new_client() as client:
         source = await archive.source_for(client, args.identifier)
         if source is None:
             print(f"{args.identifier} not found on the Internet Archive", file=sys.stderr)
             return 1
         try:
-            book = await fetch_text(client, source, allow_unverified=args.allow_unverified)
+            book = await fetch_text(client, source, possession)
         except TextUnavailable as e:
             print(e, file=sys.stderr)
             return 1
@@ -93,8 +117,12 @@ async def _fetch(args: argparse.Namespace) -> int:
         for page in book.pages:
             f.write(json.dumps(asdict(page)) + "\n")
     (out / "text.txt").write_text(book.text)
+    provenance = {"source": asdict(book.source), "basis": book.basis}
+    if book.possession:
+        provenance["possession"] = asdict(book.possession) | {"scan": args.owned_scan}
+    (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     numbered = sum(1 for p in book.pages if p.page)
-    print(f"{len(book.pages)} leaves, {numbered} with printed page numbers -> {out}")
+    print(f"{len(book.pages)} leaves, {numbered} numbered, basis {book.basis} -> {out}")
     return 0
 
 
@@ -120,7 +148,9 @@ def main() -> int:
     fetch.add_argument("identifier")
     fetch.add_argument("--out", required=True)
     fetch.add_argument(
-        "--allow-unverified", action="store_true", help="fetch even if it may be in copyright"
+        "--owned-scan",
+        metavar="SCAN_DIR",
+        help="scan folder with your title and copyright page captures (proof of possession)",
     )
 
     args = parser.parse_args()

@@ -1,5 +1,8 @@
 """Catalog lookup and online text discovery, replayed from recorded real service responses."""
 
+import gzip
+import hashlib
+import json
 from datetime import date
 
 import httpx
@@ -8,12 +11,15 @@ import pytest
 from bookcam_server.catalog import (
     BookQuery,
     Edition,
+    Possession,
+    TextSource,
     TextUnavailable,
     fetch_text,
     find_texts,
     lookup,
     new_client,
 )
+from bookcam_server.catalog.__main__ import possession_from_scan
 from bookcam_server.catalog.archive import public_domain_in_us, source_for
 from bookcam_server.catalog.matching import extent_pages, merge_editions, rank
 from bookcam_server.catalog.normalize import (
@@ -33,6 +39,7 @@ CALL_OF_THE_WILD = BookQuery(
     year=1903,
     last_page=231,
 )
+OWNED = Possession(title_sha256="1" * 64, copyright_sha256="2" * 64, camera="IPEVO V4K")
 
 
 @pytest.fixture
@@ -142,6 +149,7 @@ async def test_public_domain_scan_of_the_same_edition_comes_first_with_page_numb
 
     book = await fetch_text(client, first)
 
+    assert book.basis == "public_domain" and book.possession is None
     page_114 = next(p for p in book.pages if p.page == "114")
     # The frontispiece caption reads 'See page 114.' and quotes this passage.
     assert "gleaming" in page_114.text
@@ -159,19 +167,80 @@ async def test_modern_book_by_isbn_merges_library_of_congress_and_open_library(c
     assert best.covers and best.work_key
 
 
-async def test_in_copyright_scans_are_never_fetched_without_explicit_permission(client):
+async def test_in_copyright_scans_need_proof_of_possession_and_lending_is_never_fetched(client):
     best = (await lookup(client, BookQuery(isbns=["9780262033848"]))).items[0]
     texts = (await find_texts(client, best)).items
 
     lending = next(t for t in texts if t.match == "edition")
     assert lending.access == "restricted"
     with pytest.raises(TextUnavailable):
-        await fetch_text(client, lending, allow_unverified=True)
+        await fetch_text(client, lending, OWNED)
 
     uploads = [t for t in texts if t.access == "unverified"]
     assert uploads and not any(t.access == "full" for t in texts)
-    with pytest.raises(TextUnavailable, match="may be in copyright"):
+    with pytest.raises(TextUnavailable, match="needs proof of possession"):
         await fetch_text(client, uploads[0])
+
+
+async def test_proof_of_possession_unlocks_an_unverified_scan_and_is_recorded():
+    # A synthetic item: recording a real in-copyright upload would put its text in the repo.
+    async def archive_item(request: httpx.Request) -> httpx.Response:
+        name = request.url.path.rsplit("/", 1)[-1]
+        if request.url.path.startswith("/metadata/"):
+            files = [
+                {"name": "a_hocr_searchtext.txt.gz", "format": "OCR Search Text"},
+                {"name": "a_hocr_pageindex.json.gz", "format": "OCR Page Index"},
+                {"name": "a_page_numbers.json", "format": "Page Numbers JSON"},
+            ]
+            return httpx.Response(200, json={"metadata": {}, "files": files})
+        body = {
+            "a_hocr_searchtext.txt.gz": gzip.compress(b"Preface\nChapter 1"),
+            "a_hocr_pageindex.json.gz": gzip.compress(b"[[0, 7, 0, 0], [8, 17, 0, 0]]"),
+            "a_page_numbers.json": b'{"pages": [{"leafNum": 1, "pageNumber": "1"}]}',
+        }[name]
+        return httpx.Response(200, content=body)
+
+    upload = TextSource("internet_archive", "a", "", "Algorithms", 2009, None, "unverified", "work")
+    async with new_client(transport=httpx.MockTransport(archive_item)) as c:
+        with pytest.raises(TextUnavailable):
+            await fetch_text(c, upload)
+        book = await fetch_text(c, upload, OWNED)
+
+    assert book.basis == "possession" and book.possession == OWNED
+    assert [(p.page, p.text) for p in book.pages] == [(None, "Preface"), ("1", "Chapter 1")]
+
+
+def test_proof_of_possession_needs_two_distinct_real_hashes():
+    with pytest.raises(ValueError):
+        Possession(title_sha256="abc", copyright_sha256="d" * 64)
+    with pytest.raises(ValueError):
+        Possession(title_sha256="a" * 64, copyright_sha256="a" * 64)
+
+
+def test_proof_of_possession_from_a_pageturn_scan_folder(tmp_path):
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages" / "capture_0004.jpg").write_bytes(b"title page")
+    (tmp_path / "pages" / "capture_0005.jpg").write_bytes(b"copyright page")
+    roles = {"title_page": ["capture_0004.jpg"], "copyright_page": ["capture_0005.jpg"]}
+    (tmp_path / "metadata.json").write_text(json.dumps({"frontmatter_images": roles}))
+
+    owned = possession_from_scan(tmp_path)
+
+    assert owned.title_sha256 == hashlib.sha256(b"title page").hexdigest()
+    assert owned.copyright_sha256 == hashlib.sha256(b"copyright page").hexdigest()
+    assert owned.captured_at
+
+    del roles["copyright_page"]
+    (tmp_path / "metadata.json").write_text(json.dumps({"frontmatter_images": roles}))
+    with pytest.raises(ValueError, match="no copyright page"):
+        possession_from_scan(tmp_path)
+
+
+async def test_hyphenated_identifier_resolves_to_an_unverified_upload(client):
+    source = await source_for(client, "the-black-death-rosemary-horrox_202510")
+
+    assert source.id == "the-black-death-rosemary-horrox_202510"
+    assert source.access == "unverified"
 
 
 async def test_restricted_item_fetched_by_identifier_is_refused(client):
@@ -179,7 +248,7 @@ async def test_restricted_item_fetched_by_identifier_is_refused(client):
 
     assert source.access == "restricted"
     with pytest.raises(TextUnavailable):
-        await fetch_text(client, source, allow_unverified=True)
+        await fetch_text(client, source, OWNED)
 
 
 async def test_a_failing_source_is_reported_and_the_others_still_answer():

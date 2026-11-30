@@ -1,0 +1,5 @@
+{
+ "url": "https://archive.org/advancedsearch.php?q=mediatype%3Atexts+AND+%28identifier%3A%28%22the-black-death-rosemary-horrox_202510%22%29%29&rows=1&output=json&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=date&fl%5B%5D=publisher&fl%5B%5D=access-restricted-item&sort%5B%5D=date+asc",
+ "status": 200,
+ "headers": {}
+}
