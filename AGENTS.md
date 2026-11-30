@@ -15,6 +15,14 @@ Monorepo. `client/` is the Mac scanner (`pageturn`). `server/` is the server. Pl
 - Versions stay below 1.0 for now: `feat` bumps minor, `fix` bumps patch, a breaking change bumps minor.
 - The required check is `CI passed`. It stays green when a component has no changes.
 
+## Branches and stacks
+
+- Dependent server work is one GitHub stack (trunk `main`): each PR targets the branch of the PR below it. A stack is a straight line, so never open a second PR on a branch that already has one; add a new layer on top. See the stack map on any PR in it.
+- Work that needs nothing unmerged (client, CI, docs) gets its own PR or its own stack from `main`.
+- Add a PR to a stack on the website (**Add to stack**), with `gh stack` (needs gh 2.90 or later), or with `POST /repos/{owner}/{repo}/stacks/{n}/add` (`pull_requests`: new PR numbers, bottom first).
+- After changing a lower branch, rebase the layers above (**Rebase stack**, or `gh stack rebase` then `gh stack push`). Merging needs a linear stack.
+- Merge from the bottom up. Merging a PR also merges every PR below it, each as its own squashed commit, and the PRs above move to `main`. To merge through the API, use the async merge endpoint (`PUT .../pulls/{n}/merge-async`); the old merge endpoint does not support stacks.
+
 ## Easy to break
 
 - `release-please-config.json` lists each package by directory. Rename a directory, the package, or `uv.lock` handling and update the config and `.release-please-manifest.json` in the same PR. Also update the path filters in `.github/workflows/ci.yml`.
