@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ library.name }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>{{ library.name }}</h1>
+  <p>Your role: <strong>{{ role }}</strong></p>
+  <p><a href="/libraries">Back to libraries</a></p>
+</div>
+{% endblock %}

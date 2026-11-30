@@ -8,6 +8,8 @@ Plan and decisions: `docs/PLAN.md`. Run/usage: `README.md`.
 - `uv sync` then `uv run pytest` (tests need no network; `tests/fake_idp.py` is an in-process IdP)
 - `uv run ruff check . && uv run ruff format --check .`
 - Dev server: `uv run uvicorn bookcam_server.main:app_factory --factory` (needs `.env`, see `.env.example`)
+- `uv run playwright install --with-deps chromium` once, before the Playwright E2E test
+  (`tests/test_libraries_e2e.py`) can run; `uv sync` only installs the Python package.
 
 ## Conventions that are easy to break
 
@@ -27,3 +29,14 @@ Plan and decisions: `docs/PLAN.md`. Run/usage: `README.md`.
 - Every model change needs an Alembic migration (`docs/migrations.md`). The empty-diff test in
   `tests/test_migrations.py` (`compare_metadata` against `Base.metadata`) enforces this: a model
   change with no matching migration fails that test. There is no `create_all` fallback anywhere.
+- Every library-scoped query must filter by `library_id`; there is no global "all libraries" read.
+- A non-member of a library always gets 404, never 403 — a library's existence is never revealed
+  to someone who is not in it (`permissions.authorize`). 403 is only for a member whose role lacks
+  the specific permission being checked.
+- Roles and permissions are fixed in code (`permissions.py`), not configurable in the database; the
+  `ROLE_PERMISSIONS` test in `tests/test_libraries.py` iterates `Permission` itself, so a new
+  permission with no role coverage fails that test.
+- `tests/conftest.py` already defines a fixture named `browser` (an httpx test double), which
+  shadows pytest-playwright's own `browser`/`context`/`page` fixtures for the whole session.
+  Playwright tests build their own page from `sync_playwright()` directly instead
+  (`tests/test_libraries_e2e.py`); do not request pytest-playwright's `page` fixture here.

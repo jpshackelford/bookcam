@@ -69,6 +69,7 @@ Any HTTP client works too: `curl -H "Authorization: Bearer bcam_..." https://you
 | Session JWT, encrypted `state`, key ring | `src/bookcam_server/security/` |
 | PAT create / list / revoke / authenticate | `src/bookcam_server/services/tokens.py`, `routes/api.py` |
 | Device Authorization Grant (RFC 8628) | `src/bookcam_server/services/device.py`, `routes/device.py` |
+| Libraries, roles (`viewer`/`writer`/`owner`), permissions | `src/bookcam_server/permissions.py`, `services/libraries.py`, `routes/libraries.py` |
 | CLI | `client/src/bookcam_auth_cli/` |
 
 Security properties worth knowing:
@@ -83,12 +84,15 @@ Security properties worth knowing:
 ## Develop
 
 ```bash
-uv run pytest        # 200+ tests, including an end-to-end run of the real CLI against a live server
+uv run playwright install --with-deps chromium  # once, for the libraries E2E test
+uv run pytest        # 200+ tests, including end-to-end runs of the real CLI and a real browser
 uv run ruff check . && uv run ruff format --check .
 ```
 
 Tests use an in-process fake IdP (`tests/fake_idp.py`) that does real RS256 signing, PKCE
-verification and GitHub-style endpoints, so no network or credentials are needed.
+verification and GitHub-style endpoints, so no network or credentials are needed. The libraries
+E2E test (`tests/test_libraries_e2e.py`) runs the same fake IdP and the app as two real local
+servers so a real Chromium, driven by Playwright, can sign in as two different users.
 
 ## Not built yet
 
