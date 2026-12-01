@@ -5,3 +5,4 @@ scans/
 *.egg-info/
 .pytest_cache/
 *.sqlite
+/*.csv
