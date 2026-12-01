@@ -1,0 +1,241 @@
+<?xml version="1.0"?>
+<zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/"><zs:version>1.1</zs:version><zs:numberOfRecords>3</zs:numberOfRecords><zs:records><zs:record><zs:recordSchema>mods</zs:recordSchema><zs:recordPacking>xml</zs:recordPacking><zs:recordData><mods xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.loc.gov/mods/v3" version="3.8" xsi:schemaLocation="http://www.loc.gov/mods/v3 http://www.loc.gov/standards/mods/v3/mods-3-8.xsd">
+  <titleInfo>
+    <nonSort xml:space="preserve">The  </nonSort>
+    <title>call of the wild</title>
+  </titleInfo>
+  <name type="personal" usage="primary">
+    <namePart>London, Jack,</namePart>
+    <namePart type="date">1876-1916</namePart>
+  </name>
+  <typeOfResource>text</typeOfResource>
+  <genre authority="rdacontent">text</genre>
+  <genre authority="gsafd">Adventure fiction.</genre>
+  <genre authority="lcsh">Nature stories.</genre>
+  <genre authority="lcgft" valueURI="https://id.loc.gov/authorities/genreForms/gf2014026339">Fiction.</genre>
+  <originInfo>
+    <place>
+      <placeTerm type="code" authority="marccountry">nyu</placeTerm>
+    </place>
+    <issuance>monographic</issuance>
+    <place>
+      <placeTerm type="text">New York</placeTerm>
+    </place>
+    <place>
+      <placeTerm type="text">London</placeTerm>
+    </place>
+    <agent>
+      <namePart>The Macmillan company</namePart>
+    </agent>
+    <dateIssued>1903</dateIssued>
+  </originInfo>
+  <language>
+    <languageTerm authority="iso639-2b" type="code">eng</languageTerm>
+  </language>
+  <physicalDescription>
+    <form authority="marcform">print</form>
+    <form type="media" authority="rdamedia">unmediated</form>
+    <form type="carrier" authority="rdacarrier">volume</form>
+    <extent>3 p.l., 11-202 p. ; 19 cm.</extent>
+  </physicalDescription>
+  <note type="statement of responsibility">by Jack London.</note>
+  <subject authority="lcsh">
+    <topic>Animal welfare</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Feral dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Pet theft</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Sled dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <geographic>Klondike River Valley (Yukon)</geographic>
+    <genre>Fiction</genre>
+  </subject>
+  <classification authority="lcc">PZ3.L846 C</classification>
+  <classification authority="lcc">PS3523.O46</classification>
+  <identifier type="lccn">03008560</identifier>
+  <identifier type="oclc">19882420</identifier>
+  <recordInfo>
+    <descriptionStandard>aacr</descriptionStandard>
+    <recordContentSource authority="marcorg">DLC</recordContentSource>
+    <recordCreationDate encoding="marc">890616</recordCreationDate>
+    <recordChangeDate encoding="iso8601">20250608035911.8</recordChangeDate>
+    <recordIdentifier>9133543</recordIdentifier>
+    <recordOrigin>Converted from MARCXML to MODS version 3.8 using MARC21slim2MODS3-8_XSLT1-0.xsl
+				(Revision 1.172 20230208)</recordOrigin>
+  </recordInfo>
+</mods></zs:recordData><zs:recordPosition>1</zs:recordPosition></zs:record><zs:record><zs:recordSchema>mods</zs:recordSchema><zs:recordPacking>xml</zs:recordPacking><zs:recordData><mods xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.loc.gov/mods/v3" version="3.8" xsi:schemaLocation="http://www.loc.gov/mods/v3 http://www.loc.gov/standards/mods/v3/mods-3-8.xsd">
+  <titleInfo>
+    <nonSort xml:space="preserve">The  </nonSort>
+    <title>call of the wild</title>
+  </titleInfo>
+  <name type="personal" usage="primary">
+    <namePart>London, Jack,</namePart>
+    <namePart type="date">1876-1916</namePart>
+  </name>
+  <name type="corporate">
+    <namePart>John Davis Batchelder Collection (Library of Congress)</namePart>
+  </name>
+  <typeOfResource>text</typeOfResource>
+  <genre authority="rdacontent">text</genre>
+  <genre authority="gsafd">Adventure fiction.</genre>
+  <genre authority="lcsh">Nature stories.</genre>
+  <genre authority="lcgft" valueURI="https://id.loc.gov/authorities/genreForms/gf2014026339">Fiction.</genre>
+  <originInfo>
+    <place>
+      <placeTerm type="code" authority="marccountry">nyu</placeTerm>
+    </place>
+    <issuance>monographic</issuance>
+    <place>
+      <placeTerm type="text">New York</placeTerm>
+    </place>
+    <place>
+      <placeTerm type="text">London</placeTerm>
+    </place>
+    <agent>
+      <namePart>The Macmillan company</namePart>
+    </agent>
+    <dateIssued>1903</dateIssued>
+  </originInfo>
+  <language>
+    <languageTerm authority="iso639-2b" type="code">eng</languageTerm>
+  </language>
+  <physicalDescription>
+    <form authority="marcform">print</form>
+    <form type="media" authority="rdamedia">unmediated</form>
+    <form type="carrier" authority="rdacarrier">volume</form>
+    <extent>2 p.l., 9-231 p. incl. col. illus., col. plates. col. front. 20 cm.</extent>
+  </physicalDescription>
+  <note type="statement of responsibility">by Jack London. Illustrated by Philip R. Goodwin and Charles Livingston Bull. Decorated by Chas. Edw. Hooper.</note>
+  <note>Illus. t.-p.; illus. end-papers.</note>
+  <subject>
+    <geographicCode authority="marcgac">n-us-ak</geographicCode>
+    <geographicCode authority="marcgac">n-cn-yk</geographicCode>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Animal welfare</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Feral dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Pet theft</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Sled dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <geographic>Klondike River Valley (Yukon)</geographic>
+    <genre>Fiction</genre>
+  </subject>
+  <classification authority="lcc">PZ3.L846 C2</classification>
+  <identifier type="lccn">03016822</identifier>
+  <recordInfo>
+    <recordContentSource authority="marcorg">DLC</recordContentSource>
+    <recordCreationDate encoding="marc">960410</recordCreationDate>
+    <recordChangeDate encoding="iso8601">20250607170320.7</recordChangeDate>
+    <recordIdentifier>4525291</recordIdentifier>
+    <recordOrigin>Converted from MARCXML to MODS version 3.8 using MARC21slim2MODS3-8_XSLT1-0.xsl
+				(Revision 1.172 20230208)</recordOrigin>
+  </recordInfo>
+</mods></zs:recordData><zs:recordPosition>2</zs:recordPosition></zs:record><zs:record><zs:recordSchema>mods</zs:recordSchema><zs:recordPacking>xml</zs:recordPacking><zs:recordData><mods xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.loc.gov/mods/v3" version="3.8" xsi:schemaLocation="http://www.loc.gov/mods/v3 http://www.loc.gov/standards/mods/v3/mods-3-8.xsd">
+  <titleInfo>
+    <nonSort xml:space="preserve">The  </nonSort>
+    <title>call of the wild</title>
+  </titleInfo>
+  <name type="personal" usage="primary">
+    <namePart>London, Jack,</namePart>
+    <namePart type="date">1876-1916</namePart>
+  </name>
+  <name type="personal">
+    <namePart>Goodwin, Philip R.</namePart>
+  </name>
+  <name type="personal">
+    <namePart>Bull, Charles Livingston,</namePart>
+    <namePart type="date">1874-1932</namePart>
+  </name>
+  <typeOfResource>text</typeOfResource>
+  <genre authority="rdacontent">text</genre>
+  <genre authority="gsafd">Adventure fiction.</genre>
+  <genre authority="lcsh">Nature stories.</genre>
+  <genre authority="lcgft" valueURI="https://id.loc.gov/authorities/genreForms/gf2014026339">Fiction.</genre>
+  <originInfo>
+    <place>
+      <placeTerm type="code" authority="marccountry">enk</placeTerm>
+    </place>
+    <issuance>monographic</issuance>
+    <place>
+      <placeTerm type="text">London</placeTerm>
+    </place>
+    <agent>
+      <namePart>Heinemann</namePart>
+    </agent>
+    <dateIssued>1903</dateIssued>
+  </originInfo>
+  <language>
+    <languageTerm authority="iso639-2b" type="code">eng</languageTerm>
+  </language>
+  <physicalDescription>
+    <form authority="marcform">print</form>
+    <form type="media" authority="rdamedia">unmediated</form>
+    <form type="carrier" authority="rdacarrier">volume</form>
+    <extent>231 p. : ill. (some col.) ; 20 cm.</extent>
+  </physicalDescription>
+  <note type="statement of responsibility">by Jack London ; illustrated by Philip R. Goodwin and Charles Livingston Bull ; decorated by Chas. Edw. Hooper.</note>
+  <subject authority="lcsh">
+    <topic>Animal welfare</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Feral dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Pet theft</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Sled dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Dogs</topic>
+    <genre>Fiction</genre>
+  </subject>
+  <subject authority="lcsh">
+    <geographic>Klondike River Valley (Yukon)</geographic>
+    <genre>Fiction</genre>
+  </subject>
+  <classification authority="lcc">PS3523.O46 C3 1903b</classification>
+  <classification authority="ddc" edition="19">813/.52</classification>
+  <identifier type="lccn">82466694</identifier>
+  <recordInfo>
+    <descriptionStandard>aacr</descriptionStandard>
+    <recordContentSource authority="marcorg">DLC</recordContentSource>
+    <recordCreationDate encoding="marc">830224</recordCreationDate>
+    <recordChangeDate encoding="iso8601">20250606220512.9</recordChangeDate>
+    <recordIdentifier>1403070</recordIdentifier>
+    <recordOrigin>Converted from MARCXML to MODS version 3.8 using MARC21slim2MODS3-8_XSLT1-0.xsl
+				(Revision 1.172 20230208)</recordOrigin>
+  </recordInfo>
+</mods></zs:recordData><zs:recordPosition>3</zs:recordPosition></zs:record></zs:records><zs:echoedSearchRetrieveRequest><zs:version>1.1</zs:version><zs:query>dc.title="The Call of the Wild" and dc.creator="london" and dc.date=1903</zs:query><zs:maximumRecords>10</zs:maximumRecords><zs:recordPacking>xml</zs:recordPacking><zs:recordSchema>mods</zs:recordSchema></zs:echoedSearchRetrieveRequest></zs:searchRetrieveResponse>

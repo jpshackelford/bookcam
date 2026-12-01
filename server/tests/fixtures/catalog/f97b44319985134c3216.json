@@ -1,0 +1,5 @@
+{
+ "url": "https://openlibrary.org/search.json?q=title%3A%22The+Call+of+the+Wild%22+author%3A%22london%22+publish_year%3A1903&fields=key%2Ctitle%2Cauthor_name%2Cfirst_publish_year%2Csubject%2Ceditions%2Ceditions.key%2Ceditions.title%2Ceditions.subtitle%2Ceditions.publisher%2Ceditions.publish_date%2Ceditions.publish_place%2Ceditions.lccn%2Ceditions.oclc%2Ceditions.isbn%2Ceditions.ia%2Ceditions.cover_i&limit=10",
+ "status": 200,
+ "headers": {}
+}

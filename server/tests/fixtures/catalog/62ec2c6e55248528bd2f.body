@@ -1,0 +1,62 @@
+<?xml version="1.0"?>
+<zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/"><zs:version>1.1</zs:version><zs:numberOfRecords>1</zs:numberOfRecords><zs:records><zs:record><zs:recordSchema>mods</zs:recordSchema><zs:recordPacking>xml</zs:recordPacking><zs:recordData><mods xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://www.loc.gov/mods/v3" version="3.8" xsi:schemaLocation="http://www.loc.gov/mods/v3 http://www.loc.gov/standards/mods/v3/mods-3-8.xsd">
+  <titleInfo>
+    <title>Introduction to algorithms</title>
+  </titleInfo>
+  <name type="personal">
+    <namePart>Cormen, Thomas H.</namePart>
+  </name>
+  <typeOfResource>text</typeOfResource>
+  <genre authority="marcgt">bibliography</genre>
+  <genre authority="rdacontent">text</genre>
+  <originInfo>
+    <place>
+      <placeTerm type="code" authority="marccountry">mau</placeTerm>
+    </place>
+    <dateIssued encoding="marc">2009</dateIssued>
+    <issuance>monographic</issuance>
+    <place>
+      <placeTerm type="text">Cambridge, Mass</placeTerm>
+    </place>
+    <agent>
+      <namePart>MIT Press</namePart>
+    </agent>
+    <dateIssued>c2009</dateIssued>
+    <edition>3rd ed.</edition>
+  </originInfo>
+  <language>
+    <languageTerm authority="iso639-2b" type="code">eng</languageTerm>
+  </language>
+  <physicalDescription>
+    <form authority="marcform">print</form>
+    <form type="media" authority="rdamedia">unmediated</form>
+    <form type="carrier" authority="rdacarrier">volume</form>
+    <extent>xix, 1292 p. : ill. ; 24 cm.</extent>
+  </physicalDescription>
+  <note type="statement of responsibility">Thomas H. Cormen ... [et al.].</note>
+  <note type="bibliography">Includes bibliographical references (p. [1231]-1249) and index.</note>
+  <subject authority="lcsh">
+    <topic>Computer programming</topic>
+  </subject>
+  <subject authority="lcsh">
+    <topic>Computer algorithms</topic>
+  </subject>
+  <classification authority="lcc">QA76.6 .C662 2009</classification>
+  <classification authority="ddc" edition="22">005.1</classification>
+  <classification authority="bcl">54.10</classification>
+  <identifier type="isbn">9780262033848</identifier>
+  <identifier type="isbn">0262033844</identifier>
+  <identifier type="isbn">9780262533058</identifier>
+  <identifier type="isbn">0262533057</identifier>
+  <identifier type="lccn">2009008593</identifier>
+  <identifier type="oclc">311310321</identifier>
+  <recordInfo>
+    <descriptionStandard>aacr</descriptionStandard>
+    <recordContentSource authority="marcorg">DLC</recordContentSource>
+    <recordCreationDate encoding="marc">090226</recordCreationDate>
+    <recordChangeDate encoding="iso8601">20250607030724.3</recordChangeDate>
+    <recordIdentifier>15640019</recordIdentifier>
+    <recordOrigin>Converted from MARCXML to MODS version 3.8 using MARC21slim2MODS3-8_XSLT1-0.xsl
+				(Revision 1.172 20230208)</recordOrigin>
+  </recordInfo>
+</mods></zs:recordData><zs:recordPosition>1</zs:recordPosition></zs:record></zs:records><zs:echoedSearchRetrieveRequest><zs:version>1.1</zs:version><zs:query>bath.isbn=9780262033848 or bath.isbn=0262033844</zs:query><zs:maximumRecords>10</zs:maximumRecords><zs:recordPacking>xml</zs:recordPacking><zs:recordSchema>mods</zs:recordSchema></zs:echoedSearchRetrieveRequest></zs:searchRetrieveResponse>
