@@ -18,15 +18,15 @@
         }
       ]
     },
-    "web": {
+    "server": {
       "release-type": "python",
-      "package-name": "authsite",
+      "package-name": "bookcam-server",
       "component": "server",
       "extra-files": [
         {
           "type": "toml",
           "path": "uv.lock",
-          "jsonpath": "$.package[?(@.name.value=='authsite')].version"
+          "jsonpath": "$.package[?(@.name.value=='bookcam-server')].version"
         }
       ]
     }

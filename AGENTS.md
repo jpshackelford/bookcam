@@ -1,11 +1,11 @@
 # bookcam
 
-Monorepo. `client/` is the Mac scanner (`pageturn`). `web/` is the server (becomes `server/`, see issue #10). Plan: issue #5.
+Monorepo. `client/` is the Mac scanner (`pageturn`). `server/` is the server. Plan: issue #5.
 
 ## Commands
 
 - Client: `cd client && uv sync --extra dev && uv run pytest` (about 3 minutes; add `--extra macos` on a Mac).
-- Server: `cd web && uv sync && uv run pytest && uv run ruff check . && uv run ruff format --check .`
+- Server: `cd server && uv sync && uv run pytest && uv run ruff check . && uv run ruff format --check .`
 
 ## Commits and releases
 
@@ -20,4 +20,4 @@ Monorepo. `client/` is the Mac scanner (`pageturn`). `web/` is the server (becom
 - `release-please-config.json` lists each package by directory. Rename a directory, the package, or `uv.lock` handling and update the config and `.release-please-manifest.json` in the same PR. Also update the path filters in `.github/workflows/ci.yml`.
 - `uv.lock` records the project's own version. The config bumps it with `extra-files`. If the lockfile goes stale, `uv sync --locked` fails in CI.
 - Release PRs are opened with `GITHUB_TOKEN`, so GitHub does not run CI on them. CI runs on `main` after the merge. Branch protection that requires `CI passed` on the release PR needs a PAT or GitHub App token in the release workflow.
-- Server rules (migrations, permissions, security conventions) live in issue #5. Existing server notes are in `web/AGENTS.md`.
+- Server rules (migrations, permissions, security conventions) live in issue #5. Existing server notes are in `server/AGENTS.md`.
