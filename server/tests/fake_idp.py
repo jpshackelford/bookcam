@@ -30,7 +30,8 @@ def _new_key() -> rsa.RSAPrivateKey:
 
 
 class FakeIdP:
-    def __init__(self) -> None:
+    def __init__(self, issuer: str = ISSUER) -> None:
+        self.issuer = issuer
         self.key = _new_key()
         self.kid = "k1"
         self.identity: dict = {
@@ -59,7 +60,7 @@ class FakeIdP:
     def _id_token(self, nonce: str) -> str:
         now = int(time.time())
         claims = {
-            "iss": ISSUER,
+            "iss": self.issuer,
             "aud": self.audience_override or CLIENT_ID,
             "iat": now,
             "exp": now + 300,
@@ -97,10 +98,10 @@ class FakeIdP:
         @app.get("/.well-known/openid-configuration")
         def discovery():
             return {
-                "issuer": ISSUER,
-                "authorization_endpoint": f"{ISSUER}/authorize",
-                "token_endpoint": f"{ISSUER}/token",
-                "jwks_uri": f"{ISSUER}/jwks",
+                "issuer": self.issuer,
+                "authorization_endpoint": f"{self.issuer}/authorize",
+                "token_endpoint": f"{self.issuer}/token",
+                "jwks_uri": f"{self.issuer}/jwks",
             }
 
         @app.get("/jwks")

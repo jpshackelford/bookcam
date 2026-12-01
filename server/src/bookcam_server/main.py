@@ -10,7 +10,7 @@ from .config import Settings, get_settings
 from .db import make_engine, make_sessionmaker
 from .migrate import current, head, pending, upgrade
 from .providers.registry import ProviderRegistry
-from .routes import admin, api, auth, device, pages
+from .routes import admin, api, auth, device, libraries, pages
 from .security.keys import Keyring
 from .security.ssrf import Resolver, system_resolver
 from .state import AppState, RateLimiter
@@ -91,7 +91,14 @@ def create_app(
         return response
 
     app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
-    for router in (pages.router, auth.router, device.router, api.router, admin.router):
+    for router in (
+        pages.router,
+        auth.router,
+        device.router,
+        api.router,
+        admin.router,
+        libraries.router,
+    ):
         app.include_router(router)
     return app
 

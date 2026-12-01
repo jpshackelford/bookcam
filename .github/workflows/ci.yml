@@ -81,6 +81,9 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # Playwright drives a real Chromium for the libraries E2E test; `uv sync` only installs
+      # the Python package, not the browser binary.
+      - run: uv run playwright install --with-deps chromium
       - run: uv run pytest -q
 
   # One stable name for branch protection. A skipped job counts as success; a failed or cancelled one does not.

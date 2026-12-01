@@ -12,6 +12,7 @@
   <nav>
     {% if user %}
       {% if user.is_admin %}<a href="/admin/providers">Admin</a>{% endif %}
+      <a href="/libraries">Libraries</a>
       <a href="/account">{{ user.name or user.email or "Account" }}</a>
       <form class="inline" method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>
     {% else %}

@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     device_code_ttl_seconds: int = 900
     device_poll_interval_seconds: int = 5
     pat_max_per_user: int = 50
+    library_max_per_user: int = 10
 
     google_client_id: str | None = None
     google_client_secret: str | None = None

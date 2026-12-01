@@ -5,8 +5,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import PatAuth, app_state, get_db, pat_auth, session_user, session_user_csrf
-from ..models import PersonalAccessToken, User
-from ..services import tokens
+from ..models import Library, PersonalAccessToken, User
+from ..permissions import Permission, authorize
+from ..services import libraries, tokens
+from ..services.libraries import InvalidLibraryRequest
 from ..services.tokens import InvalidTokenRequest
 
 router = APIRouter(prefix="/api")
@@ -77,3 +79,56 @@ async def revoke_token(
 ):
     if not await tokens.revoke_pat(db, user, pat_id):
         raise HTTPException(404, "token not found")
+
+
+class LibraryOut(BaseModel):
+    id: str
+    name: str
+    created_by: str
+    created_at: datetime
+    role: str
+
+    @classmethod
+    def of(cls, row: Library, role: str) -> "LibraryOut":
+        return cls(
+            id=row.id,
+            name=row.name,
+            created_by=row.created_by,
+            created_at=row.created_at,
+            role=role,
+        )
+
+
+class LibraryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+# Session-cookie auth only: PAT scoping to one library is issue #16.
+@router.get("/libraries", response_model=list[LibraryOut])
+async def list_libraries(user: User = Depends(session_user), db: AsyncSession = Depends(get_db)):
+    return [LibraryOut.of(lib, role) for lib, role in await libraries.list_for_user(db, user)]
+
+
+@router.post("/libraries", response_model=LibraryOut, status_code=201)
+async def create_library(
+    body: LibraryCreate,
+    user: User = Depends(session_user_csrf),
+    db: AsyncSession = Depends(get_db),
+    state=Depends(app_state),
+):
+    try:
+        library = await libraries.create_library(
+            db, user, body.name, state.settings.library_max_per_user
+        )
+    except InvalidLibraryRequest as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return LibraryOut.of(library, "owner")
+
+
+@router.get("/libraries/{library_id}", response_model=LibraryOut)
+async def get_library(
+    library_id: str, user: User = Depends(session_user), db: AsyncSession = Depends(get_db)
+):
+    member = await authorize(db, user, library_id, Permission.LIBRARY_READ)
+    library = await db.get(Library, library_id)
+    return LibraryOut.of(library, member.role)

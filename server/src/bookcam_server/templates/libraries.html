@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Libraries{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Libraries</h1>
+  {% if problem %}<p class="error">{{ problem }}</p>{% endif %}
+
+  <table>
+    <tr><th>Name</th><th>Your role</th></tr>
+    {% for library, role in libraries %}
+    <tr>
+      <td><a href="/libraries/{{ library.id }}">{{ library.name }}</a></td>
+      <td>{{ role }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="2" class="muted">No libraries yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card">
+  <h2>Create a library</h2>
+  <form method="post" action="/libraries">
+    <p><input type="text" name="name" placeholder="Library name" required maxlength="200"></p>
+    <p><button class="btn primary" type="submit">Create</button></p>
+  </form>
+</div>
+{% endblock %}
