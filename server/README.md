@@ -10,11 +10,23 @@ Design and roadmap: [docs/PLAN.md](docs/PLAN.md).
 ```bash
 uv sync
 cp .env.example .env          # fill in secrets and provider credentials
+uv run python -m bookcam_server.manage db upgrade   # or leave BOOKCAM_AUTO_MIGRATE=true
 uv run uvicorn bookcam_server.main:app_factory --factory --reload
 ```
 
 Register `http://localhost:8000/auth/<provider>/callback` as the redirect URI with each provider.
 Then open <http://localhost:8000>.
+
+The schema changes only through Alembic migrations; see [docs/migrations.md](docs/migrations.md).
+With `BOOKCAM_AUTO_MIGRATE=true` (the development default), the server migrates itself at
+startup. Set it to `false` in production: the server then refuses to start with a pending
+migration and prints the command to run.
+
+```bash
+uv run python -m bookcam_server.manage db status               # current revision, head, pending?
+uv run python -m bookcam_server.manage db backup                # online backup of the SQLite file
+uv run python -m bookcam_server.manage db backup --output PATH  # ... to a specific path
+```
 
 ## Manage providers (admin UI)
 
@@ -80,5 +92,5 @@ verification and GitHub-style endpoints, so no network or credentials are needed
 
 ## Not built yet
 
-Local passwords, an admin page for users, claim/group mapping, Alembic migrations, and a shared
+Local passwords, an admin page for users, claim/group mapping, and a shared
 rate limiter. See [docs/PLAN.md](docs/PLAN.md). SAML is out of scope.

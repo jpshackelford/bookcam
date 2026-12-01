@@ -24,3 +24,6 @@ Plan and decisions: `docs/PLAN.md`. Run/usage: `README.md`.
 - Never put secret values in `audit.record(..., detail=...)`; record field names only.
 - Tests with in-process fakes cannot see real TLS or pooling behaviour. Check `security/ssrf.py`
   changes once against a real https host.
+- Every model change needs an Alembic migration (`docs/migrations.md`). The empty-diff test in
+  `tests/test_migrations.py` (`compare_metadata` against `Base.metadata`) enforces this: a model
+  change with no matching migration fails that test. There is no `create_all` fallback anywhere.

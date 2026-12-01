@@ -6,13 +6,16 @@ from sqlalchemy import select
 
 from bookcam_server import manage
 from bookcam_server.config import get_settings
-from bookcam_server.db import create_schema, make_engine, make_sessionmaker
+from bookcam_server.db import make_engine, make_sessionmaker
 from bookcam_server.models import Identity, User
+
+from .conftest import copy_migrated_db
 
 
 @pytest.fixture
-def db_url(tmp_path, monkeypatch):
-    url = f"sqlite+aiosqlite:///{tmp_path / 'manage.db'}"
+def db_url(tmp_path, migration_template, monkeypatch):
+    db_path = copy_migrated_db(migration_template, tmp_path / "manage.db")
+    url = f"sqlite+aiosqlite:///{db_path}"
     monkeypatch.chdir(tmp_path)  # so no stray .env is read
     monkeypatch.setenv("BOOKCAM_DATABASE_URL", url)
     monkeypatch.setenv("BOOKCAM_SECRET_KEYS", json.dumps(["k:" + "m" * 40]))
@@ -27,7 +30,6 @@ def _run(coro):
 
 async def _seed(url, users):
     engine = make_engine(url)
-    await create_schema(engine)
     async with make_sessionmaker(engine)() as db:
         for email, provider in users:
             user = User(email=email, name=email.split("@")[0])

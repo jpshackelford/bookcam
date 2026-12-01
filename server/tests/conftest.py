@@ -1,11 +1,14 @@
+import asyncio
+import shutil
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from bookcam_server import migrate
 from bookcam_server.config import ProviderConfig, Settings
-from bookcam_server.db import create_schema
 from bookcam_server.main import create_app
 from bookcam_server.security.ssrf import BlockedURL
 
@@ -67,18 +70,38 @@ def make_settings(db_path, **overrides) -> Settings:
     return Settings(_env_file=None, **values)
 
 
+@pytest.fixture(scope="session")
+def migration_template(tmp_path_factory) -> Path:
+    """A SQLite file migrated to head once per test session.
+
+    Tests never share this file; they copy it (`migrated_db` below), so that each test
+    starts from a known, already-migrated schema without paying for a fresh `upgrade()`
+    every time. Nothing here mocks Alembic: this runs the real migration chain once.
+    """
+    db_path = tmp_path_factory.mktemp("migration-template") / "template.db"
+    asyncio.run(migrate.upgrade(f"sqlite+aiosqlite:///{db_path}"))
+    return db_path
+
+
+def copy_migrated_db(migration_template: Path, dest: Path) -> Path:
+    shutil.copy(migration_template, dest)
+    return dest
+
+
+@pytest.fixture
+def migrated_db(tmp_path, migration_template) -> Path:
+    return copy_migrated_db(migration_template, tmp_path / "t.db")
+
+
 @pytest.fixture
 def idp() -> FakeIdP:
     return FakeIdP()
 
 
 @pytest.fixture
-async def app(tmp_path, idp) -> FastAPI:
+async def app(migrated_db, idp) -> FastAPI:
     outbound = httpx.AsyncClient(transport=httpx.ASGITransport(app=idp.app))
-    application = create_app(
-        make_settings(tmp_path / "t.db"), http=outbound, resolver=fake_resolver
-    )
-    await create_schema(application.state.bookcam.engine)
+    application = create_app(make_settings(migrated_db), http=outbound, resolver=fake_resolver)
     yield application
     await application.state.bookcam.engine.dispose()
     await outbound.aclose()

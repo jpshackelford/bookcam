@@ -33,7 +33,7 @@
 - **Phase 2 (done):** admin UI for providers, stored in the database. See "Phase 2 design".
 - **Phase 3:** optional local password provider (Argon2id) for bootstrapping, invite tokens,
   shared rate limiting (Redis) instead of the in-process limiter, PAT scopes per route,
-  claim mapping and group-to-role mapping, an admin page for users, Alembic migrations.
+  claim mapping and group-to-role mapping, an admin page for users.
 
 SAML is out of scope: the project does not need it.
 
@@ -57,6 +57,4 @@ Not done in phase 2: claim and group mapping (needs a role model first), and SAM
 
 - The device-code verification rate limiter is in-process. Run one worker or move it to Redis.
 - Sessions are stateless JWTs (default 8 h). Revoke-all uses `users.session_version`.
-- Schema is created with `create_all`, which does not alter existing tables. Phase 2 added
-  `users.is_admin`, so delete a phase 1 development database or add the column by hand. Add Alembic
-  before the first production deploy.
+- Schema changes go through Alembic migrations (`docs/migrations.md`); there is no `create_all`.

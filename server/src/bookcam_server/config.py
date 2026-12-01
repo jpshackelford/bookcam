@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     base_url: str = "http://localhost:8000"
     database_url: str = "sqlite+aiosqlite:///./bookcam.db"
+    auto_migrate: bool = True
     secret_keys: list[str] = Field(
         description="'kid:secret' entries. The first is active; the rest only verify/decrypt."
     )
